@@ -11,7 +11,7 @@ Arguments: $ARGUMENTS
 Parse the arguments: the first token is the issue number - call it **N** and
 use it everywhere below. If the arguments contain `--auto`, you are in
 **AUTONOMOUS MODE**: no user is watching, you cannot ask questions. Autonomous
-mode changes steps 2 and 4 as described there; everything else is identical.
+mode changes steps 2 and 5 as described there; everything else is identical.
 
 Resolve GitHub issue: #N
 
@@ -35,6 +35,11 @@ REPO for later `gh issue comment` calls.)
 Never use `gh issue view` without `--json` fields - the default query fetches
 `projectCards` (deprecated, exits 1).
 
+**Focuss sync (if available):** if Focuss MCP tools are available in this
+session, find the task matching issue N and `start_task` it (status →
+in_progress). No Focuss tools or no matching task: skip silently - never
+block the flow on this.
+
 **Spec source:**
 The issue body IS the contract - including its `## Implementer notes` section
 (integration checklist, edge cases) when present.
@@ -50,6 +55,12 @@ via the File Map in CLAUDE.md; do not grep blindly) AND, if the body has an
 since the investigation: the current code is the truth, the issue is the
 intent. Without the stamp, still confirm the code matches the issue; if it
 drifted, flag it before implementing.
+
+**Sanity check the spec:** the issue was written by another agent - do not
+trust it blindly. If a cited symbol does not exist, a claimed pattern is not
+there, or the proposed approach contradicts what the code actually does,
+STOP and flag the mismatch (in `--auto`: comment on the issue and end with
+`PIPELINE:SKIPPED spec-mismatch`).
 
 ## 2. Open decisions - MANDATORY GATE
 
@@ -78,7 +89,19 @@ follow the same flow, error handling, and naming. Do not invent new patterns
 or abstractions. Respect the issue's scope and do/don't list. Commands and
 conventions are in CLAUDE.md (already in context - do not re-read it).
 
-## 4. Verify - recommend, do NOT run
+## 4. Self-review the diff - MANDATORY
+
+Before anything else, run `git diff` and re-read the FULL diff with fresh
+eyes against the issue's success criteria. Check for:
+- Logic errors, wrong conditions, missed edge cases from the issue's list
+- Orphans created by the change (unused imports, vars, functions) - remove
+- Scope creep - every changed line must trace to the issue; revert extras
+- Pattern violations vs the analogue you mirrored
+
+Fix what you find, then diff again until clean. This is the last line of
+defense before the PR - do not skip it because the change "looks simple".
+
+## 5. Verify - recommend, do NOT run
 
 **Autonomous mode exception:** in `--auto` mode there is no user to catch a
 broken build before the PR, so run the repo's fast static check (lint +
@@ -98,7 +121,7 @@ When the change is testable through a UI or running app, also tell the user
 Put this same "where to test" info in the PR body alongside the success
 criteria - not just in the chat output.
 
-## 5. Comment decisions on the issue
+## 6. Comment decisions on the issue
 
 Before opening the PR, post a comment explaining non-obvious implementation
 decisions (`gh issue comment N -R $REPO --body "..."`). Include only what is
@@ -110,7 +133,7 @@ not self-evident from the diff:
 
 Skip if implementation followed the issue exactly with no forks.
 
-## 6. Deliver
+## 7. Deliver
 
 Follow the `pr-delivery` skill: commit in the repo's style, create a branch,
 open the PR with `Closes #N`. Do not close the issue by hand.

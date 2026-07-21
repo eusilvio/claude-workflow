@@ -18,16 +18,21 @@ strictly sequential git steps with `&&` in a single Bash call.
 ## 1. Fetch everything up front (ONE parallel message)
 
 ```
-gh pr view $ARGUMENTS --json number,state,headRefName,baseRefName,mergeStateStatus,author,body,url
+gh pr view $ARGUMENTS --json number,state,headRefName,baseRefName,mergeStateStatus,author,body,url,statusCheckRollup
 gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
 ```
 Extract `headRefName` (source integration branch) and `baseRefName` (must be
 the default branch). If `state` is `MERGED` or `CLOSED`, skip to step 4.
 
-**Guard:** if `baseRefName` is NOT the default branch, STOP: this is not a
-release merge. Merging into the default branch must never happen silently,
-so ALSO ask the user to explicitly confirm before proceeding, even when the
-base is correct.
+**Branch guard:** if `baseRefName` is NOT the default branch, STOP: this is
+not a release merge. Merging into the default branch must never happen
+silently, so ALSO ask the user to explicitly confirm before proceeding, even
+when the base is correct.
+
+**CI guard:** inspect `statusCheckRollup`. Empty (no CI): continue. Any check
+FAILURE / TIMED_OUT / CANCELLED: report the failing checks and STOP - do not
+merge over red CI. Any check PENDING: report it and STOP; the user reruns
+after checks finish (or explicitly tells you to merge anyway).
 
 ## 2. Merge (merge commit, never squash, never delete the branch)
 
@@ -59,8 +64,16 @@ On merge into the default branch, only issues referenced with a
 `/close-issue-dev` semantics or `gh issue close`. Do NOT close issues
 silently here.
 
-## 5. Confirm
+## 5. Focuss sync (if available)
 
-Report: PR URL + merge status (merge commit SHA), integration branch
-preserved, default and integration branches in sync, current branch
-`<headRefName>` at latest commit, any still-open linked issues.
+If Focuss MCP tools are available in this session: find task(s) matching the
+issues delivered by this release and `complete_task` them with a note
+containing the PR URL and merge commit SHA. No Focuss tools or no matching
+task: skip silently - never block the flow on this.
+
+## 6. Confirm
+
+Report: PR URL + merge status (merge commit SHA), CI status, integration
+branch preserved, default and integration branches in sync, current branch
+`<headRefName>` at latest commit, any still-open linked issues, Focuss tasks
+completed (or skipped).
