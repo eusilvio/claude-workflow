@@ -54,7 +54,7 @@ owns the model and the hard rules; the orchestrator only supplies arguments.
 | Stage | `subagent_type` | Model | Ends with |
 |---|---|---|---|
 | implement | `issue-implementer` | sonnet | `PR: <url>` |
-| QA | `issue-qa` | fable | `VERIFY:PASS` / `FAIL` / `BLOCKED` |
+| QA | `issue-qa` | opus | `VERIFY:PASS` / `FAIL` / `BLOCKED` |
 
 Slash commands cannot be invoked by a subagent (`disable-model-invocation`),
 so each agent definition points at the command file it follows.
