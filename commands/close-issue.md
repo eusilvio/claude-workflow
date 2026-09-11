@@ -2,7 +2,7 @@
 description: Merge a release PR into the default branch (merge commit), preserving the source integration branch.
 argument-hint: <pr-number>
 allowed-tools: Bash(gh:*), Bash(git:*)
-model: claude-sonnet-4-6
+model: sonnet
 disable-model-invocation: true
 ---
 
@@ -64,16 +64,8 @@ On merge into the default branch, only issues referenced with a
 `/close-issue-dev` semantics or `gh issue close`. Do NOT close issues
 silently here.
 
-## 5. Focuss sync (if available)
-
-If Focuss MCP tools are available in this session: find task(s) matching the
-issues delivered by this release and `complete_task` them with a note
-containing the PR URL and merge commit SHA. No Focuss tools or no matching
-task: skip silently - never block the flow on this.
-
-## 6. Confirm
+## 5. Confirm
 
 Report: PR URL + merge status (merge commit SHA), CI status, integration
 branch preserved, default and integration branches in sync, current branch
-`<headRefName>` at latest commit, any still-open linked issues, Focuss tasks
-completed (or skipped).
+`<headRefName>` at latest commit, any still-open linked issues.

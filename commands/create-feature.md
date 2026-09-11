@@ -1,8 +1,7 @@
 ---
-description: Investigate the surrounding code and open a well-specified new-feature issue
-argument-hint: <short feature description>
-allowed-tools: Bash(gh issue:*), Bash(git:*), Read, Grep, Glob
-model: claude-opus-4-8
+description: Investigate the surrounding code and open a well-specified new-feature issue. With --agent, chains implementation + QA as background subagents in a dedicated worktree.
+argument-hint: <short feature description> [--agent]
+allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(~/.claude/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage
 disable-model-invocation: true
 ---
 
@@ -10,6 +9,9 @@ Turn the description below into a NEW-FEATURE issue an agent can implement
 autonomously. Do NOT write code. Your only output is the issue.
 
 Description: $ARGUMENTS
+
+If the arguments contain `--agent`, strip that token from the description and
+run step 6 after opening the issue.
 
 ## Speed rules (every step)
 
@@ -57,8 +59,8 @@ Stamp the anchor in the body header:
 
 ## 4. Open it
 
-`gh issue create` (title, body, labels - add a `feature` label). Capture the
-issue number. Return only the link.
+`gh issue create` (title, body, labels - the module label plus `feature`).
+Capture the issue number. Return only the link.
 
 ## 5. Final output
 
@@ -69,3 +71,34 @@ ISSUE:<number>
 ```
 
 (e.g. `ISSUE:231`). Pipeline scripts parse this line - no trailing text after it.
+
+## 6. Chain the implementation (`--agent` only)
+
+You are the orchestrator of a flat two-agent loop, exactly as `agent-pipeline`
+describes: `WT=$(~/.claude/scripts/wt.sh add <number> [base])`, then
+`Agent(subagent_type: "issue-implementer", run_in_background: true)` with
+`<number> --auto`, `WT=<path>` and the base, until its notification ends with
+`PR: <url>`; then `Agent(subagent_type: "issue-qa", run_in_background: true)`
+with `<number> --auto`, `WT=<path>`, PR URL and branch; then on `VERIFY:FAIL`
+`SendMessage` the implementer (fix) and the QA agent (round `r+1`) in turn,
+capped at 3 rounds. No `model` override - each agent definition owns its model.
+
+Pass `--auto` and not `--agent` to the implementer, so it does not spawn its
+own QA one level deeper.
+
+Do NOT implement it yourself - the head that wrote the spec implements around
+its own wrong assumptions instead of tripping on them.
+
+A feature issue always carries `## Open decisions`. Step 2 already requires a
+`Recommended resolution:` on every item, so `--auto` can proceed - but if the
+agent comes back with `PIPELINE:SKIPPED open-decisions`, one of your items is
+missing that line. That is your defect: relay the items and the agent's
+recommendations so the user answers and reruns `/fix-issue <number>`.
+
+React to every other verdict as `agent-pipeline` describes: `VERIFY:PASS`
+reports the PR, worktree, round count and `UNVERIFIED` list, and hands
+`/close-issue-dev <pr-number>` to the user (the chain never merges);
+`PIPELINE:FAILED` / `VERIFY:BLOCKED` stop and relay the reason.
+
+The final line of YOUR response stays `ISSUE:<number>` - put the chain report
+above it.

@@ -1,8 +1,8 @@
 ---
-description: Review, merge a feature PR (squash), delete the feature branch, and close the linked issues.
+description: Review, merge a feature PR (squash), delete the feature branch and its worktree, and close the linked issues.
 argument-hint: <pr-number> [extra-issue# ...]
-allowed-tools: Bash(gh:*), Bash(git:*)
-model: claude-sonnet-4-6
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(~/.claude/scripts/wt.sh:*)
+model: sonnet
 disable-model-invocation: true
 ---
 
@@ -11,8 +11,8 @@ Merge feature PR #$ARGUMENTS and close its issues.
 Use this for the daily flow: a feature/fix PR. Two supported shapes:
 - **Integration flow**: PR targets an integration branch (e.g. `development`).
   GitHub does NOT auto-close linked issues there, so this command closes them.
-- **Direct-to-main flow**: repo has no integration branch and feature PRs
-  target the default branch. GitHub auto-closes `Closes #N` issues on merge.
+- **Direct-to-main flow**: feature PRs target the default branch. GitHub
+  auto-closes `Closes #N` issues on merge.
 
 First token of `$ARGUMENTS` is the PR number. Remaining tokens are extra issue
 numbers to close (for PRs that only reference `(#N)` without a `Closes`
@@ -32,8 +32,7 @@ gh repo view --json defaultBranchRef,owner,name --jq '[.defaultBranchRef.name,.o
 gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){closingIssuesReferences(first:50){nodes{number}}}}}' -F o=<owner> -F r=<repo> -F n=<PR> --jq '.data.repository.pullRequest.closingIssuesReferences.nodes[].number'
 ```
 (If owner/repo are not yet known for the GraphQL call, derive them first from
-`git remote get-url origin` in the same message; fall back to running the
-GraphQL call second only if that fails.)
+`git remote get-url origin` in the same message.)
 
 Extract `headRefName` (feature branch to delete) and `baseRefName`. If
 `state` is `MERGED` or `CLOSED`, skip to step 5 (still close issues).
@@ -55,20 +54,35 @@ Extract `headRefName` (feature branch to delete) and `baseRefName`. If
 - Any check still PENDING: report it and STOP; the user reruns after checks
   finish (or explicitly tells you to merge anyway).
 
-## 3. Pre-merge review gate
+## 3. QA gate - behavior first, diff second
 
-Fetch the diff and review it before merging:
+**3a. Require a QA report.** For each linked issue, fetch its comments
+(`gh issue view <N> --json comments`, batched) and find the most recent
+`## QA report`.
 
-```
-gh pr diff <PR>
-```
+- Most recent verdict is **FAIL** or **BLOCKED**: do NOT merge. Report which
+  criteria failed and STOP.
+- **No QA report at all**: do not merge on the strength of the diff alone -
+  an app that reads correctly and does not run is the exact failure this gate
+  exists for. Tell the user to run `/verify-issue <N>` and STOP. Override only
+  if the user explicitly says to merge unverified, or the diff touches
+  nothing executable (docs, comments, config with no behavior).
+- Report is **PASS** but lists `UNVERIFIED` criteria: proceed, and surface
+  every UNVERIFIED line in the final confirmation. The user is accepting
+  those, so they have to see them.
 
-Look ONLY for real defects: bugs, broken logic, security issues, changes that
-contradict the linked issue's spec. Ignore style and nits.
+**3b. Then read the diff** (`gh pr diff <PR>`) for what running the app
+cannot reveal: secrets or credentials committed, destructive migrations,
+dependencies added without need, auth or permission checks removed, changed
+lines that trace to no criterion in the issue, schema changes without the
+matching docs the repo's CLAUDE.md demands.
 
-- **Critical finding** (would break behavior or violate the issue): do NOT
-  merge. Report each finding as `path:line - problem - suggested fix` and
-  STOP. The user decides.
+Apply the calibration in the `qa-criteria` skill: you are reviewing code you
+did not write and have no stake in landing. "The intent is clear" and "minor,
+can be a follow-up" are not verdicts you get to reach.
+
+- **Critical finding**: do NOT merge. Report each as
+  `path:line - problem - suggested fix` and STOP. The user decides.
 - **Minor findings**: proceed, but list them in the final confirmation.
 - Trivial diff (docs, typo, small mechanical change): say so and proceed.
 
@@ -80,13 +94,16 @@ gh pr merge <PR> --squash --delete-branch
 `--delete-branch` removes the remote feature branch. If merge fails
 (conflicts, checks failing), report the error and stop. Do NOT force-merge.
 
-Then sync local in a single chained call:
+Then clean up local state in a single chained call. The pipeline may have
+left a worktree for this branch; remove it first, then the local branch:
 ```
-git checkout <baseRefName> && git pull origin <baseRefName> && git branch -d <headRefName>
+~/.claude/scripts/wt.sh rm <headRefName>; git checkout <baseRefName> && git pull origin <baseRefName> && git branch -d <headRefName>
 ```
-`-d` may fail if the local feature branch is not fully merged locally; use
-`-D` only if the PR was confirmed merged above. Skip branch deletion when
-`isCrossRepository` is true (fork).
+`wt.sh rm` is a no-op when there is no worktree. `-d` may fail if the local
+feature branch is not fully merged locally; use `-D` only if the PR was
+confirmed merged above. Skip branch deletion when `isCrossRepository` is
+true (fork). If the current checkout is on `<headRefName>` with uncommitted
+changes, stop and tell the user instead of switching.
 
 ## 5. Close the linked issues
 
@@ -104,15 +121,9 @@ gh issue close <N1> -c "Entregue em <baseRefName> via #<PR>. Fecha manualmente p
 - If the union is empty, scan the PR `body` for bare `#N` references and ASK
   the user which of those to close (never close bare references silently).
 
-## 6. Focuss sync (if available)
+## 6. Confirm
 
-If Focuss MCP tools are available in this session: find the task matching the
-closed issue(s) and `complete_task` it with a note containing the PR URL and
-merge commit hash. No Focuss tools or no matching task: skip silently - never
-block the flow on this.
-
-## 7. Confirm
-
-Report: PR URL + merge status, CI status, review verdict (minor findings if
-any), remote+local feature branch deleted, issues closed (numbers), Focuss
-task completed (or skipped), current branch `<baseRefName>` at latest commit.
+Report: PR URL + merge status, CI status, QA verdict + round number + every
+UNVERIFIED criterion the user is accepting, review verdict (minor findings if
+any), remote+local feature branch and worktree deleted, issues closed
+(numbers), current branch `<baseRefName>` at latest commit.

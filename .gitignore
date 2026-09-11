@@ -1,0 +1,27 @@
+# Repo do workflow: so o que e configuracao autoral. Tudo mais fica fora.
+*
+!.gitignore
+!CLAUDE.md
+!commands/
+!commands/*.md
+!agents/
+!agents/*.md
+!scripts/
+!scripts/*.sh
+!hooks/
+!hooks/*.py
+!skills/
+!skills/agent-pipeline/
+!skills/agent-pipeline/**
+!skills/feature-spec/
+!skills/feature-spec/**
+!skills/issue-spec/
+!skills/issue-spec/**
+!skills/pr-delivery/
+!skills/pr-delivery/**
+!skills/qa-criteria/
+!skills/qa-criteria/**
+!skills/repo-conventions/
+!skills/repo-conventions/**
+!skills/scoped-checks/
+!skills/scoped-checks/**
