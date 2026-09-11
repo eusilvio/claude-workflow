@@ -1,6 +1,7 @@
 # Repo do workflow: so o que e configuracao autoral. Tudo mais fica fora.
 *
 !.gitignore
+!README.md
 !CLAUDE.md
 !commands/
 !commands/*.md
