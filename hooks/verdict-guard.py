@@ -10,6 +10,7 @@ Identifica o estagio pelo agent_type do hook; sem esse campo, pelo primeiro
 prompt do transcript (cita verify-issue.md ou fix-issue.md).
 """
 import json
+import os
 import re
 import sys
 
@@ -30,13 +31,15 @@ except Exception:
 if data.get("stop_hook_active"):
     sys.exit(0)
 
-transcript = data.get("transcript_path")
-if not transcript:
+# Codex: SubagentStop traz last_assistant_message e agent_transcript_path
+codex_last = data.get("last_assistant_message")
+transcript = data.get("transcript_path") or data.get("agent_transcript_path")
+if not transcript and codex_last is None:
     sys.exit(0)
 
 entries = []
 try:
-    with open(transcript, encoding="utf-8") as fh:
+    with open(transcript or os.devnull, encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
             if not line:
@@ -70,8 +73,8 @@ if stage not in PATTERNS:
     else:
         sys.exit(0)
 
-last_text = ""
-for e in reversed(entries):
+last_text = codex_last if isinstance(codex_last, str) else ""
+for e in ([] if last_text else reversed(entries)):
     if e.get("type") == "assistant":
         t = "\n".join(x for x in texts(e) if x.strip())
         if t.strip():

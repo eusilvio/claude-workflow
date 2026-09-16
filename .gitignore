@@ -9,6 +9,7 @@
 !agents/*.md
 !scripts/
 !scripts/*.sh
+!scripts/*.py
 !hooks/
 !hooks/*.py
 !skills/
