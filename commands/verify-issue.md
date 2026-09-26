@@ -1,8 +1,7 @@
 ---
 description: Exercise the running app against an issue's success criteria and grade it, in a worktree of the PR branch. Never grades by reading the diff.
 argument-hint: <issue-number> [--auto]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(~/.claude/scripts/wt.sh:*), Read, Grep, Glob, Skill
-disable-model-invocation: true
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(~/.claude/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill
 ---
 
 Arguments: $ARGUMENTS
@@ -18,15 +17,51 @@ grading bar and the skepticism calibration - read it before grading anything.
 
 - PARALLEL BY DEFAULT: batch all independent calls in one message.
 - CLAUDE.md is in context; do not re-read it.
+- NOTHING GREEN PRINTS. Every command that can succeed quietly is redirected
+  to a log file; you read the exit code, and the log only when it is red.
+- EVIDENCE IS THE SMALLEST OUTPUT THAT PROVES THE VERDICT. A status line beats
+  a body; a body excerpt beats a dump; a text snapshot beats a screenshot.
+- NEVER re-read a previous QA round in full - step 1 says what to pull.
 
 ## 1. Load the contract - issue first, code never
 
 In ONE parallel message:
 ```
 gh repo view --json nameWithOwner,defaultBranchRef -q '[.nameWithOwner,.defaultBranchRef.name]|@tsv'
-gh issue view N --json number,title,body,comments,labels
+gh issue view N --json number,title,body,labels
 gh pr list --state all --search "\"#N\" in:body" --json number,url,headRefName,baseRefName,state
 ```
+
+**Comments: never fetch the whole thread.** Previous QA reports are the single
+biggest context cost in this loop and re-reading round 1 in round 3 buys you
+nothing. Fetch only the round count and the LAST round (header, table,
+defects):
+
+```
+gh issue view N --json comments -q '[.comments[]|select(.body|startswith("## QA report"))]|length'
+gh issue view N --json comments -q '[.comments[]|select(.body|startswith("## QA report"))]|last.body' | sed -n '1,/### Not tested/p'
+```
+
+Rounds already run tells you where the 3-round cap stands. If it is 0 this is
+round 1: full run. If it is >=1 this is a **re-verify round** - the last
+report is your baseline and the rules marked *Re-verify round* below apply.
+Take from it the tested sha (header `round <n> @ <sha>`), the PASS/FAIL/
+UNVERIFIED of each criterion and the defect list. Nothing older.
+
+**Re-verify round - what to re-exercise.** After checking out the branch
+(step 2), compute the delta since the last round:
+`git diff --name-only <last-sha>..HEAD`. Re-exercise only:
+- every criterion that was FAIL or UNVERIFIED in the last round;
+- every PASS criterion whose code path the delta touches (the endpoint,
+  service, schema or screen it exercises lives in a delta file, or imports
+  one);
+- the edge cases attached to those criteria.
+
+Every other PASS is **inherited**: not re-run, reported as PASS with
+evidence `herdado round <k>: delta nao toca`. Fall back to a full run when
+the last report has no sha, the sha is not an ancestor of HEAD (rebase/force
+push), or the delta touches shared plumbing (schema, middleware, `packages/*`,
+config, migrations) that every criterion goes through.
 
 From the issue body extract, verbatim:
 - every `## Success criteria` checkbox
@@ -53,9 +88,11 @@ checkout is never touched. Interactive without `--auto`: the user is present;
 checking the PR branch out in the current checkout is acceptable if they say
 so, otherwise use the worktree too.
 
-**Setup:** read the repo's QA playbook if it exists (`docs/memory/qa-playbook.md`
-or a path CLAUDE.md points to). It carries the stable setup this repo already
-learned: how to boot, base URL, auth, seed data, endpoint map. Reuse it instead
+**Setup:** read the repo's QA playbook (`docs/memory/qa-playbook.md` or a path
+CLAUDE.md points to). Missing is normal on the first round and is not an
+error - note it, rediscover setup the slow way this once, and step 5 writes
+it down so the next round is cheap. It carries the stable setup this repo
+already learned: how to boot, base URL, auth, seed data, endpoint map. Reuse it instead
 of rediscovering. It holds setup only, never an issue's success criteria.
 
 **Checks:** run the repo's real checks - lint, typecheck, tests - scoped to
@@ -67,6 +104,25 @@ analysis alone is never enough; tests always run. Missing target: note it as
 missing, do not invent one. A failing check is an immediate FAIL; stop and
 report. Record the scope you ran; step 5 reports it.
 
+*Re-verify round:* the changed-file set is the delta
+`git diff --name-only <last-sha>..HEAD`, not the whole PR diff - the rest was
+already green at `<last-sha>`. Same escalation triggers apply to the delta.
+The regression gate below only reruns if the delta touched the regression
+tests or the code they cover.
+
+**Never let a check print to context.** A green vitest run is thousands of
+tokens saying "nothing happened". Redirect, read the exit code, and only look
+at output when it is red:
+
+```bash
+LOG=$(mktemp); <check cmd> >"$LOG" 2>&1; rc=$?
+[ $rc -eq 0 ] && tail -3 "$LOG" || tail -60 "$LOG"
+```
+
+Same rule for app boot, migrations, seeds, docker: `>"$LOG" 2>&1`, tail on
+failure. If you need one number from a green run (test count), `grep -E
+"Tests|passed" "$LOG" | tail -2` - not the whole log.
+
 **Regression gate:** if the issue is labelled `bug`, run the regression-test
 gate from `qa-criteria` (new tests red at the base, green on the branch).
 
@@ -75,16 +131,50 @@ ports the user is unlikely to be using. Record the base URL.
 
 ## 3. Exercise it as a user would
 
-For each success criterion, do the thing the criterion describes and capture
-raw evidence:
+For each success criterion in scope (round 1: all of them; re-verify round:
+the set selected in step 1), do the thing the criterion describes and capture
+raw evidence. In interactive mode, the manual UI script also covers only the
+UI criteria in scope:
 
-- **API**: `curl -i` the endpoint. Capture status, headers, body - paste them
-  in the report. Include the failure paths: missing field, empty string,
-  wrong type, unauthenticated, nonexistent id.
-- **UI (web)**: drive the page with the Playwright MCP (`mcp__playwright__*`):
-  navigate, click, type, submit, screenshot. If those tools are not in the
-  session, say so explicitly in the report and downgrade every UI-only
-  criterion to `UNVERIFIED` (never to PASS).
+- **API**: `curl -s -o /tmp/b -w '%{http_code}'` the endpoint, then
+  `head -c 400 /tmp/b`. Status plus the first 400 bytes of body is evidence;
+  a 40KB JSON dump is not more evidence, it is the same evidence at 100x the
+  cost. Only `-i` (full headers) when a header IS the criterion. Include the
+  failure paths: missing field, empty string, wrong type, unauthenticated,
+  nonexistent id.
+- **UI (web)**: never drive the browser yourself - no Playwright, no browser
+  MCP. Hand the criterion to the user instead.
+  - **`--auto` (no user watching)**: record every UI-only criterion as
+    `UNVERIFIED`, reason "sem usuario presente para validar manualmente", and
+    continue the API/data checks. Never PASS a UI criterion in this mode.
+  - **Interactive (a user is present)**: after finishing every criterion you
+    CAN check yourself (API, data, native), write the remaining UI-only
+    criteria as a manual test script and hand it back - one block per flow,
+    numbered steps with zero thinking required: the exact URL, the
+    role/permission needed, then click-by-click actions, ending with the
+    observable result that proves it worked. Shape:
+    ```
+    Abra o painel web em:
+
+      http://localhost:3000/admin/visitors/journey
+
+    Depois:
+
+    1. Entre como pastor/admin com permissão visitors:edit.
+    2. Vá à aba de configuração da jornada.
+    3. Adicione uma regra para "Nº de presenças em célula".
+    4. Informe contagem 2 e salve.
+    5. Confirme que aparece na lista sem erro 400.
+    6. Edite a regra e desative-a; confirme que continua salvando.
+    ```
+    Then end your turn and wait - do not fabricate a result while waiting.
+    The user's reply is the evidence: a plain confirmation ("deu certo",
+    "funcionou") -> PASS quoting that reply; a described problem, error
+    message or screenshot of something wrong -> FAIL, localized in step 4
+    like any other failure; "não consigo testar agora" -> `UNVERIFIED` with
+    that reason. A pending manual step never blocks grading the criteria you
+    already exercised yourself - report those now and fold the manual result
+    in once it arrives, updating the report before the verdict line.
 - **UI (native/Expo)**: no automation. Exercise the services and routes the
   screen calls, via API or `tsx` scripts, and say the screen itself was not
   driven.
@@ -113,7 +203,7 @@ Post ONE comment on the issue (`gh issue comment N -R $REPO`), and on the PR
 if one exists, in this exact shape:
 
 ```
-## QA report - round <n>
+## QA report - round <n> @ <short-sha of HEAD you tested>
 
 **Verdict: FAIL** (2 of 7 criteria)
 
@@ -121,7 +211,9 @@ if one exists, in this exact shape:
 |---|---|---|
 | <criterion text> | FAIL | POST /tasks {} -> 500, expected 400. Body: "Cannot read properties of undefined" |
 | <criterion text> | PASS | GET /tasks -> 200 [] |
-| <criterion text> | UNVERIFIED | no Playwright MCP in session; UI not exercised |
+| <criterion text> | UNVERIFIED | UI-only, sem usuario presente para validar |
+| <criterion text> | PASS | usuario seguiu os passos e confirmou: "deu certo" |
+| <criterion text> | PASS | herdado round 1: delta nao toca |
 
 ### Defects
 1. `src/routes/tasks.ts:41` - destructures `req.body.title` without guarding
@@ -134,10 +226,20 @@ if one exists, in this exact shape:
 
 State what you did not test. A silent gap reads as a pass.
 
-**Then persist what you learned about how to test this app.** If the repo has
-`docs/memory/qa-playbook.md` (create it if the repo keeps a memory convention
-and it is missing), append only the stable, reusable setup facts this round
-taught you - a newly mapped endpoint and its minimal body, an auth or seed
+**Evidence column: one line, <=120 chars, per criterion.** The shape is
+`<request or action> -> <observed result>`. Trim bodies to the part that
+proves the verdict. This report is re-read by the fix loop and by the next QA
+round, so every byte you paste here you pay for again, twice. Raw dumps stay
+in your `$LOG` files; reference them, do not inline them.
+
+**Then persist what you learned about how to test this app.** The playbook
+lives at `docs/memory/qa-playbook.md` unless CLAUDE.md names another path.
+**Create it when it is missing** - `mkdir -p docs/memory` and write the file.
+Do not gate this on the repo already having a memory convention: the first
+QA round in a repo is exactly the one that has to create it, and a playbook
+that is only written once it already exists never gets written at all.
+
+Append only the stable, reusable setup facts this round taught you - a newly mapped endpoint and its minimal body, an auth or seed
 step, a recurring false-green. Append, never rewrite; never paste this round's
 raw evidence there; never write success criteria there. If you learned
 nothing durable, write nothing. Commit that file on the PR branch so it ships
