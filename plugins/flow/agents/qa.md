@@ -14,7 +14,7 @@ file writes paths with the plugin-root placeholder (dollar sign + `{CLAUDE_PLUGI
 the plugin root is `${CLAUDE_PLUGIN_ROOT}`. The skills `qa-criteria` and
 `scoped-checks` (under `${CLAUDE_PLUGIN_ROOT}/skills/`) are mandatory, and so
 is the repo's own checks skill in `.claude/skills/` when it has one. The
-repo's `docs/memory/qa-playbook.md` (or the path its CLAUDE.md names) is your
+repo's QA playbook (`docs/brain/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`, or the path its CLAUDE.md names) is your
 setup and your memory: its `## Armadilhas de teste` are probes you apply
 whenever their trigger matches, and you add to it when this round teaches
 something about testing this repo (step 5 of the contract).

@@ -26,6 +26,7 @@ Everything below exists to kill those two.
 ```
 Origin: <PR/issue/context, if any>
 Investigated at: <short SHA of HEAD during the investigation>
+Brain: <[[slug]] of each brain note relied on, or omit the line>
 
 ## Problem
 <what is wrong/missing today, with exact paths>

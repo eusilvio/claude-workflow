@@ -2,7 +2,7 @@
 name: implement
 description: Read a GitHub issue and implement it - bug or feature. Runs lint/typecheck/tests scoped to the diff, opens the PR with Closes #N. With --agent, chains QA as a background subagent in its own worktree and loops on FAIL.
 argument-hint: <issue-number> [--auto] [--agent]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*)
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*)
 ---
 
 Arguments: $ARGUMENTS
@@ -53,6 +53,9 @@ behavior; you are reading code. If you believe a finding is wrong, reproduce
 it first and put the reproduction in your issue comment (step 6). Never mark
 a FAIL as resolved without changing something that makes the observed
 behavior change.
+**Brain notes:** if the header has `Brain: [[slug]], ...`, read those notes
+in `docs/brain/` with the files they anchor - they are part of the contract.
+
 **Legacy issues:** a comment whose body starts with `## Implementer Prompt`
 overrides the body wherever they conflict; the most recent wins.
 
@@ -119,6 +122,11 @@ defects only - the things visible in the text of the diff itself:
   the repo's map docs (`MISSING`) and every row whose file your diff
   removed or renamed (`ORPHAN`). Add or fix those rows in the same diff, in
   the map's own format. No map docs in the repo: nothing to do.
+- Brain notes anchored to what you changed: run
+  `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py check --changed <base>`. Every `STALE?` note is reread
+  against your new code - still true: bump `updated`; no longer true: fix
+  or delete it (with its INDEX line) in this diff. `ANCHOR`/`LINK` lines
+  caused by your diff are fixed here too.
 
 Fix what you find, then diff again until clean.
 
@@ -146,7 +154,7 @@ the diff broke - it does not mean the suite is green.
 If the issue's `## How to verify` names a command, run that one too.
 
 **Run the repo's QA traps yourself.** If the QA playbook
-(`docs/memory/qa-playbook.md` or the path CLAUDE.md names) has
+(`docs/brain/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`, or the path CLAUDE.md names) has
 `## Armadilhas de teste`, run the `Como testar` probe of every trap whose
 `Gatilho` matches your diff, and fix what it catches before opening the PR.
 QA will run them anyway; finding it here costs one step instead of a round.
@@ -175,6 +183,14 @@ not self-evident from the diff:
 - Anything a future reader would wonder "why didn't they just..."
 
 Skip if implementation followed the issue exactly with no forks.
+
+**Durable knowledge goes to the brain, in the diff.** If the repo has
+`docs/brain/`, anything from the list above that will still matter after
+this PR - a decision between real alternatives, a business rule the issue
+settled that applies beyond this feature, a mistake with a rule that
+prevents it - also becomes a note (format and dedupe in the `brain` skill),
+with `source: "#N"` and anchors to the files it describes. The issue
+comment keeps the story; the note keeps the rule. Most PRs add zero notes.
 
 ## 7. Deliver
 

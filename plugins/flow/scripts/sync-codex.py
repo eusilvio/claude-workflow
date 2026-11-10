@@ -24,7 +24,7 @@ from pathlib import Path
 HOME = Path.home()
 CLAUDE = HOME / ".claude"
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY = ["issue", "feature", "implement", "verify", "merge", "release"]
+ENTRY = ["issue", "feature", "implement", "verify", "merge", "release", "learn"]
 AGENTS_SKILLS = HOME / ".agents" / "skills"
 CODEX = HOME / ".codex"
 GEN_MARK = "<!-- gerado por scripts/sync-codex.py do plugin flow -->"

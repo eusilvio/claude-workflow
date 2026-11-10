@@ -2,7 +2,7 @@
 name: verify
 description: QA an issue's PR by exercising the running app against the issue's success criteria, in a worktree of the PR branch, and post the QA report. Never grades by reading the diff.
 argument-hint: <issue-number> [--auto]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*)
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*)
 ---
 
 Arguments: $ARGUMENTS
@@ -103,7 +103,7 @@ checkout is never touched. Interactive without `--auto`: the user is present;
 checking the PR branch out in the current checkout is acceptable if they say
 so, otherwise use the worktree too.
 
-**Setup:** read the repo's QA playbook (`docs/memory/qa-playbook.md` or a path
+**Setup:** read the repo's QA playbook (`docs/brain/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`, or a path
 CLAUDE.md points to). Missing is normal on the first round and is not an
 error - note it, rediscover setup the slow way this once, and step 5 writes
 it down so the next round is cheap. It carries the stable setup this repo
@@ -309,8 +309,10 @@ The report is re-read by the fix loop and the next QA round, so be precise, not
 verbose.
 
 **Then persist what you learned about how to test this app.** The playbook
-lives at `docs/memory/qa-playbook.md` unless CLAUDE.md names another path.
-**Create it when it is missing** - `mkdir -p docs/memory` and write the file.
+lives at `docs/brain/qa-playbook.md` (an existing legacy
+`docs/memory/qa-playbook.md` stays where it is) unless CLAUDE.md names
+another path.
+**Create it when it is missing** - `mkdir -p docs/brain` and write the file.
 Do not gate this on the repo already having a memory convention: the first
 QA round in a repo is exactly the one that has to create it, and a playbook
 that is only written once it already exists never gets written at all.

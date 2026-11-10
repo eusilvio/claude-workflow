@@ -23,7 +23,7 @@ from pathlib import Path
 HOME = Path.home()
 CLAUDE = HOME / ".claude"
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY = ["issue", "feature", "implement", "verify", "merge", "release"]
+ENTRY = ["issue", "feature", "implement", "verify", "merge", "release", "learn"]
 GEMINI = HOME / ".gemini"
 AGY_SKILLS = GEMINI / "config" / "skills"
 GEN_MARK = "<!-- gerado por scripts/sync-agy.py do plugin flow -->"

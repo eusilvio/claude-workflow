@@ -2,7 +2,7 @@
 name: feature
 description: Investigate the surrounding code and open a well-specified new-feature issue. With --agent, chains implementation + QA as background subagents in a dedicated worktree.
 argument-hint: <short feature description> [--agent]
-allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*)
+allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*)
 ---
 
 Turn the description below into a NEW-FEATURE issue an agent can implement
@@ -27,6 +27,13 @@ run step 6 after opening the issue.
 The feature does not exist yet - there is nothing to map. Investigate the
 SURROUNDINGS: the module where it should live, analogous patterns to mirror,
 and the integration points it will touch.
+
+**Brain first.** If the repo has `docs/brain/INDEX.md`, read it and open the
+notes that touch this task (`${CLAUDE_PLUGIN_ROOT}/scripts/brain.py find <terms>` when the index is long),
+following the read protocol of the `brain` skill. Notes are claims: check
+their anchors against the code, and cite every note you relied on in the
+issue header as `Brain: [[slug]], ...`. A note the code contradicts goes
+under `## Problem` as stale.
 
 **Codemap first, grep last.** `${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py find <term> [term ...]` answers
 "where is X" in one call: symbols with `path:line` (functions, types, HTTP
@@ -92,7 +99,7 @@ guessed - and EVERY item carries a `Recommended resolution:` line so
 implementer gets (Implementer notes: files to create in dependency order,
 edge cases). Do NOT post a separate implementer comment.
 
-**Use the repo's QA traps.** If the QA playbook (`docs/memory/qa-playbook.md`
+**Use the repo's QA traps.** If the QA playbook (`docs/brain/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`,
 or the path CLAUDE.md names) has `## Armadilhas de teste`, read it before
 writing criteria. Every trap whose `Gatilho` matches this change becomes part
 of the issue: its probe goes into the matching criterion's `verify:` or into

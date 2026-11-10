@@ -8,14 +8,14 @@
 <br>
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-e8613a?style=flat-square&logo=anthropic&logoColor=white)](https://code.claude.com/docs/en/plugins)
-[![versão](https://img.shields.io/badge/versão-2.2.0-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
-[![modelos](https://img.shields.io/badge/opus_·_sonnet_·_haiku-roteados_por_estágio-1a1d24?style=flat-square)](#-modelos-e-custo)
-[![merge](https://img.shields.io/badge/merge-sempre_humano-c2410c?style=flat-square)](#-guardrails)
+[![versão](https://img.shields.io/badge/versão-2.3.0-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
+[![modelos](https://img.shields.io/badge/opus_·_sonnet_·_haiku-roteados_por_estágio-1a1d24?style=flat-square)](#modelos)
+[![merge](https://img.shields.io/badge/merge-sempre_humano-c2410c?style=flat-square)](#guardrails)
 
 **Uma frase vira issue especificada, PR implementado e QA aprovado,<br>
 cada etapa numa cabeça diferente, enquanto você continua trabalhando.**
 
-[Instalar](#-instalação) · [Como funciona](#-como-funciona) · [Comandos](#-comandos) · [Critérios executáveis](#-critérios-executáveis) · [QA que aprende](#qa-aprende) · [Codemap](#codemap) · [FAQ](#-faq)
+[Instalar](#-instalação) · [Como funciona](#-como-funciona) · [Comandos](#-comandos) · [Critérios executáveis](#-critérios-executáveis) · [QA que aprende](#qa-aprende) · [Codemap](#codemap) · [Cérebro](#brain) · [FAQ](#-faq)
 
 </div>
 
@@ -164,6 +164,7 @@ Os estágios conversam por `SendMessage`: no round 2, o implementer ainda tem o 
 | 🔍 | `/flow:verify <n>` | QA por comportamento: roda os `verify:`, testa os caminhos de falha, posta o `## QA report` na issue | `VERIFY:*` |
 | 🚢 | `/flow:merge <pr>` | Gates de CI, QA e diff, squash merge, apaga branch e worktree, fecha as issues | relatório |
 | 🏷️ | `/flow:release <pr>` | Merge commit da branch de integração na default, preservando as duas | relatório |
+| 🧠 | `/flow:learn <fato \| --from N \| --check>` | Grava conhecimento durável no [cérebro do repo](#brain): regra dita na conversa, destilação de uma issue fechada ou revisão de notas velhas | notas no working tree |
 
 `/flow:merge` e `/flow:release` têm `disable-model-invocation`: **só rodam quando você digita**. Nenhum agente, skill ou script consegue chamá-los.
 
@@ -342,7 +343,62 @@ codemap check (whole repo): 5 map docs, 760 rows, 4 orphan, 411 missing
 
 <br>
 
-## 🧠 Modelos e custo
+<a id="brain"></a>
+
+## 🧠 Cérebro do repo
+
+Issue e PR são memória **episódica**: o que aconteceu numa mudança. O cérebro é memória **destilada**: o que continua verdade depois dela. A issue registra, a nota ensina.
+
+```
+docs/brain/
+├── INDEX.md          ← uma linha por nota; o único arquivo lido sempre
+├── domain/           regras de negócio e glossário
+├── decisions/        por que X e não Y
+├── lessons/          erro que já custou caro, e a regra que evita
+└── qa-playbook.md    setup de QA + armadilhas de teste
+```
+
+Uma nota é uma ideia, com origem rastreável e **âncoras** no código que ela descreve:
+
+```markdown
+---
+type: decision
+source: "#231, PR #232"
+anchors: [src/modules/quotes/calc.ts]
+updated: 2026-11-10
+---
+O desconto do orçamento é aplicado só em `buildQuoteTotals`; o service só persiste.
+
+**Por quê:** aplicar em dois lugares dobrou o desconto em produção (#231).
+**Como aplicar:** todo cálculo novo de total passa por calc.ts. Ver [[quote-totals]].
+```
+
+**Por que esse desenho:**
+- **Leitura barata.** O agente lê o `INDEX.md` e abre só as 2 ou 3 notas da tarefa, então o contexto continua enxuto.
+- **Âncoras resolvem o envelhecimento.** O `brain.py check` acusa toda nota cujo código âncora mudou depois do `updated` (`STALE?`), sumiu (`ANCHOR`) ou tem link quebrado (`LINK`). Nota velha é pior que nota nenhuma, porque o agente confia nela.
+- **Revisado como código.** A nota entra no diff do PR e nunca vai direto para uma branch compartilhada.
+- **Obsidian de graça.** Abra `docs/` como vault e ganhe grafo e `[[links]]`. Os agentes leem os mesmos arquivos: uma fonte, duas interfaces.
+- **Sem infra.** Nada de banco vetorial nem MCP: é Markdown no git, que qualquer dev e qualquer agente leem.
+
+**Como o cérebro é alimentado sem depender de disciplina:**
+
+| Momento | Quem escreve | O quê |
+|---|---|---|
+| `/flow:issue` · `/flow:feature` | lê | cita as notas usadas no cabeçalho (`Brain: [[slug]]`), e o implementer lê as mesmas |
+| `/flow:implement` | implementer, no diff | decisão ou regra durável vira nota; `check --changed` obriga a revisar as notas ancoradas no que mudou |
+| `/flow:verify` | `flow:qa` | armadilhas de teste no `qa-playbook.md` |
+| `/flow:merge` | sugere | `/flow:learn --from <issue>` quando a issue teve FAIL, decisão em aberto ou era bug |
+| `/flow:learn "<fato>"` | você | regra ou correção dita na conversa vira nota, conferida contra o código |
+| `/flow:learn --from 231` | você aprova | de 0 a 3 notas destiladas de issue, PR e QA reports |
+| `/flow:learn --check` | você | revisa as notas `STALE?` |
+
+Para começar: `brain.py init` cria a estrutura e imprime a linha para colocar no `CLAUDE.md`.
+
+<br>
+
+<a id="modelos"></a>
+
+## ⚙️ Modelos e custo
 
 Cada peça roda no modelo que o trabalho dela pede: edição e julgamento ficam no modelo forte, e leitura fácil de conferir vai para o barato. É a mesma lógica de [*Which Claude model should you build with?*](https://claude.dev/blog/which-claude-model-should-you-build-with/).
 
@@ -379,6 +435,8 @@ Fable fica para uso manual (`/model fable`, numa sessão nova, partindo de um pl
 
 <br>
 
+<a id="guardrails"></a>
+
 ## 🛡️ Guardrails
 
 São regras determinísticas, aplicadas em hooks e não no prompt. Instalou o plugin, estão ativos:
@@ -404,7 +462,7 @@ São regras determinísticas, aplicadas em hooks e não no prompt. Instalou o pl
 | **`CLAUDE.md` com os comandos** de lint, typecheck e teste | os estágios rodam exatamente esses |
 | **File Map** em `docs/` *(opcional, recomendado)* | linhas `` | `caminho` | função | ``; o codemap junta com os símbolos e o `check` mantém em dia |
 | **Regra de base do PR** *(se não for a default)* | ex.: "PRs vão para `development`" |
-| `docs/memory/qa-playbook.md` | criado pelo próprio QA no primeiro round: setup (subir, autenticar, semear) e armadilhas de teste |
+| `docs/brain/` *(opcional, recomendado)* | o [cérebro](#brain): `brain.py init` cria; o `qa-playbook.md` o QA cria sozinho no primeiro round |
 | Skill de checks própria em `.claude/skills/` *(opcional)* | vale mais que os comandos genéricos |
 
 <br>
@@ -485,12 +543,12 @@ Detecta pnpm, npm, yarn ou bun pelo lockfile.
 plugins/flow/
 ├── .claude-plugin/plugin.json
 ├── skills/
-│   ├── issue · feature · implement · verify · merge · release     → /flow:*
-│   └── issue-spec · feature-spec · agent-pipeline · qa-criteria
+│   ├── issue · feature · implement · verify · merge · release · learn   → /flow:*
+│   └── issue-spec · feature-spec · agent-pipeline · qa-criteria · brain
 │       scoped-checks · pr-delivery · repo-conventions              → apoio (fora do menu)
 ├── agents/   implementer · qa · explorer · log-reader
 ├── hooks/    hooks.json · guard-bash · biome-on-edit · verdict-guard
-└── scripts/  codemap.py · wt.sh · pipeline.sh · sync-codex.py · sync-agy.py
+└── scripts/  codemap.py · brain.py · wt.sh · pipeline.sh · sync-codex.py · sync-agy.py
 ```
 
 </details>

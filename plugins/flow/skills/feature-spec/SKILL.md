@@ -17,6 +17,7 @@ there is no separate implementer comment.
 ```
 Origin: <PR/issue/context, if any>
 Investigated at: <short SHA of HEAD during the investigation>
+Brain: <[[slug]] of each brain note relied on, or omit the line>
 
 ## Goal
 <what the feature does and why — the user outcome, not the implementation>

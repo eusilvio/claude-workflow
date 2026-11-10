@@ -2,7 +2,7 @@
 name: merge
 description: Review and squash-merge a feature PR after CI, QA and diff gates, delete the branch and its worktree, and close the linked issues. Human-only.
 argument-hint: <pr-number> [extra-issue# ...]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*)
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*)
 model: sonnet
 disable-model-invocation: true
 ---
@@ -79,7 +79,8 @@ lines that trace to no criterion in the issue, schema changes without the
 matching docs the repo's CLAUDE.md demands. Run
 `${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py check --changed <baseRefName>` inside the PR's worktree (or after
 `gh pr checkout`): `MISSING`/`ORPHAN` lines are minor findings - list them,
-they do not block.
+they do not block. Same for `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py check --changed <baseRefName>`
+when the repo has `docs/brain/`: `STALE?`/`ANCHOR`/`LINK` are minor findings.
 
 Apply the calibration in the `qa-criteria` skill: you are reviewing code you
 did not write and have no stake in landing. "The intent is clear" and "minor,
@@ -131,3 +132,7 @@ Report: PR URL + merge status, CI status, QA verdict + round number + every
 UNVERIFIED criterion the user is accepting, review verdict (minor findings if
 any), remote+local feature branch and worktree deleted, issues closed
 (numbers), current branch `<baseRefName>` at latest commit.
+
+If the repo has `docs/brain/` and the issue had QA FAILs, open decisions or
+a `bug` label, end with the suggestion `/flow:learn --from <issue>` - those
+are the issues most likely to hold a lesson worth keeping.
