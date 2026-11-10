@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "claude-workflow",
+  "description": "Workflow de desenvolvimento com Claude Code: issue -> implementação -> QA -> merge, com GitHub como memória.",
+  "owner": { "name": "Silvio Campos", "url": "https://github.com/eusilvio" },
+  "plugins": [
+    {
+      "name": "flow",
+      "source": "./plugins/flow",
+      "description": "Issue bem especificada, implementação em worktree, QA por comportamento em contexto limpo e merge com gate humano.",
+      "category": "development"
+    }
+  ]
+}

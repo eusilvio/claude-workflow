@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""SubagentStop: um estagio do pipeline nao termina sem a linha de veredito.
+
+flow:qa precisa terminar em VERIFY:PASS / VERIFY:FAIL / VERIFY:BLOCKED <motivo>.
+flow:implementer precisa terminar em PR: <url> / PIPELINE:SKIPPED <motivo> /
+PIPELINE:FAILED <motivo>. Sem a linha, o orquestrador descarta o round inteiro
+como `no-verdict`. Este hook devolve o agente ao trabalho com a instrucao exata.
+
+Identifica o estagio pelo agent_type do hook; sem esse campo, pelo primeiro
+prompt do transcript (cita skills/verify ou skills/implement).
+"""
+import json
+import os
+import re
+import sys
+
+PATTERNS = {
+    "flow:qa": re.compile(r"^VERIFY:(PASS|FAIL|BLOCKED\b.*)\s*$"),
+    "flow:implementer": re.compile(r"^(PR:\s*\S+|PIPELINE:(SKIPPED|FAILED)\b.*)\s*$"),
+}
+HINTS = {
+    "flow:qa": "VERIFY:PASS, VERIFY:FAIL ou VERIFY:BLOCKED <motivo>",
+    "flow:implementer": "PR: <url>, PIPELINE:SKIPPED <motivo> ou PIPELINE:FAILED <motivo>",
+}
+
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+
+if data.get("stop_hook_active"):
+    sys.exit(0)
+
+# Codex: SubagentStop traz last_assistant_message e agent_transcript_path
+codex_last = data.get("last_assistant_message")
+transcript = data.get("transcript_path") or data.get("agent_transcript_path")
+if not transcript and codex_last is None:
+    sys.exit(0)
+
+entries = []
+try:
+    with open(transcript or os.devnull, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                entries.append(json.loads(line))
+            except Exception:
+                pass
+except Exception:
+    sys.exit(0)
+
+
+def texts(entry):
+    msg = entry.get("message") or {}
+    content = msg.get("content")
+    if isinstance(content, str):
+        return [content]
+    if isinstance(content, list):
+        return [c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text"]
+    return []
+
+
+stage = data.get("agent_type") or ""
+# Claude Code entrega o agente de plugin com namespace (flow:qa); o espelho do
+# Codex/agy entrega flow-qa (ou qa, versao antiga). Todos valem.
+stage = {"qa": "flow:qa", "flow-qa": "flow:qa",
+         "implementer": "flow:implementer", "flow-implementer": "flow:implementer"}.get(stage, stage)
+if stage not in PATTERNS:
+    first_user = next((e for e in entries if e.get("type") == "user"), None)
+    blob = "\n".join(texts(first_user)) if first_user else ""
+    if "skills/verify" in blob or "flow:qa" in blob:
+        stage = "flow:qa"
+    elif "skills/implement" in blob or "flow:implementer" in blob:
+        stage = "flow:implementer"
+    else:
+        sys.exit(0)
+
+last_text = codex_last if isinstance(codex_last, str) else ""
+for e in ([] if last_text else reversed(entries)):
+    if e.get("type") == "assistant":
+        t = "\n".join(x for x in texts(e) if x.strip())
+        if t.strip():
+            last_text = t
+            break
+
+lines = [l for l in last_text.strip().splitlines() if l.strip()]
+last_line = lines[-1].strip() if lines else ""
+if PATTERNS[stage].match(last_line):
+    sys.exit(0)
+
+sys.stderr.write(
+    f"Estagio {stage}: sua resposta nao terminou com a linha de veredito. "
+    f"Termine AGORA com uma unica linha final, sozinha, exatamente no formato: {HINTS[stage]}. "
+    "Sem texto depois dela.\n"
+)
+sys.exit(2)
