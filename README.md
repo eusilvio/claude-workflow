@@ -8,7 +8,7 @@
 <br>
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-e8613a?style=flat-square&logo=anthropic&logoColor=white)](https://code.claude.com/docs/en/plugins)
-[![versão](https://img.shields.io/badge/versão-2.3.0-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
+[![versão](https://img.shields.io/badge/versão-2.4.0-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
 [![modelos](https://img.shields.io/badge/opus_·_sonnet_·_haiku-roteados_por_estágio-1a1d24?style=flat-square)](#modelos)
 [![merge](https://img.shields.io/badge/merge-sempre_humano-c2410c?style=flat-square)](#guardrails)
 
@@ -109,16 +109,19 @@ Para atualizar: `claude plugin update flow@claude-workflow` e, na sessão, `/rel
 
 <br>
 
-Registre o clone como marketplace local. Plugins com `source` relativo são lidos direto do diretório, então qualquer edição vale no próximo `/reload-plugins`, sem reinstalar:
+Instalar pelo marketplace copia o plugin para um cache versionado: edição no clone **não** chega à sua sessão até o próximo `claude plugin update`. Para editar e ver na hora, carregue o plugin direto do clone como *skills-dir plugin*:
 
 ```bash
 git clone git@github.com:eusilvio/claude-workflow.git ~/Documentos/Projetos/claude-workflow
-claude plugin marketplace add ~/Documentos/Projetos/claude-workflow
-claude plugin install flow@claude-workflow
+claude plugin uninstall flow@claude-workflow 2>/dev/null       # evita carregar duas cópias
+ln -s ~/Documentos/Projetos/claude-workflow/plugins/flow ~/.claude/skills/flow
+claude plugin list                                              # deve mostrar flow@skills-dir ✔ loaded
 
 # antes de cada push
 claude plugin validate ~/Documentos/Projetos/claude-workflow/plugins/flow
 ```
+
+Depois de editar, basta `/reload-plugins`. Os nomes continuam os mesmos (`/flow:*`, `flow:qa`...).
 
 </details>
 
@@ -446,6 +449,16 @@ São regras determinísticas, aplicadas em hooks e não no prompt. Instalou o pl
 | 🚫 | `guard-bash` | commit com `Co-Authored-By` · `gh pr merge` ou push na default **dentro de subagente** · force-push na default em qualquer contexto |
 | 🧹 | `biome-on-edit` | erro de lint no arquivo que acabou de ser editado, devolvido no mesmo turno (só em repo com `biome.json`) |
 | 🧾 | `verdict-guard` | `flow:qa` ou `flow:implementer` terminando sem a linha de veredito |
+| 🤖 | `model-announce` | não bloqueia: antes de cada agente, skill ou `/comando`, mostra o modelo que vai rodar e de onde veio a escolha |
+
+```text
+🤖 agente flow:qa → opus  (definição do agente)
+🤖 agente Explore → haiku  (definição do agente)
+🤖 skill flow:verify → Opus 5.5 · effort medium  (modelo da sessão)
+🤖 comando /flow:merge → sonnet  (frontmatter da skill)
+```
+
+O hook segue a mesma precedência do Claude Code (`CLAUDE_CODE_SUBAGENT_MODEL` forçado, `model` da chamada, definição do agente, `CLAUDE_CODE_SUBAGENT_MODEL`, sessão) e funciona para agentes e skills de qualquer plugin, não só do flow.
 
 **O que a automação nunca faz:**
 - Merge, push na default, fechar issue. A cadeia para em `VERIFY:PASS`.
