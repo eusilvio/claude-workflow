@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420" role="img" aria-label="flow - issue, implement, QA, merge">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b0d12"/>
+      <stop offset="1" stop-color="#151925"/>
+    </linearGradient>
+    <linearGradient id="brand" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff8a4c"/>
+      <stop offset="0.55" stop-color="#e8613a"/>
+      <stop offset="1" stop-color="#c2410c"/>
+    </linearGradient>
+    <linearGradient id="track" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#2a3142"/>
+      <stop offset="1" stop-color="#3a4256"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.82" cy="0.18" r="0.6">
+      <stop offset="0" stop-color="#e8613a" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#e8613a" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#ffffff" stroke-opacity="0.035"/>
+    </pattern>
+    <style>
+      .sans { font-family: ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .flowline { stroke-dasharray: 6 10; animation: dash 1.6s linear infinite; }
+      @keyframes dash { to { stroke-dashoffset: -32; } }
+      .pulse { animation: pulse 2.4s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+      @keyframes pulse { 0% { opacity: .6; transform: scale(1); } 100% { opacity: 0; transform: scale(1.7); } }
+    </style>
+  </defs>
+
+  <rect width="1280" height="420" rx="24" fill="url(#bg)"/>
+  <rect width="1280" height="420" rx="24" fill="url(#grid)"/>
+  <rect width="1280" height="420" rx="24" fill="url(#glow)"/>
+
+  <!-- wordmark -->
+  <text x="88" y="168" class="sans" font-size="112" font-weight="800" fill="url(#brand)" letter-spacing="-4">flow</text>
+  <text x="92" y="214" class="mono" font-size="20" fill="#8b93a7">plugin do Claude Code</text>
+  <text x="92" y="262" class="sans" font-size="30" font-weight="600" fill="#e6e9f0">Da descrição ao PR testado.</text>
+  <text x="92" y="300" class="sans" font-size="30" font-weight="600" fill="#e6e9f0">Você só aperta o <tspan fill="#ff8a4c">merge</tspan>.</text>
+
+  <!-- pipeline -->
+  <g transform="translate(640 110)">
+    <line x1="40" y1="110" x2="528" y2="110" stroke="url(#track)" stroke-width="4" stroke-linecap="round"/>
+    <line x1="40" y1="110" x2="528" y2="110" stroke="#ff8a4c" stroke-width="4" stroke-linecap="round" class="flowline" stroke-opacity="0.9"/>
+
+    <!-- loop FAIL -->
+    <path d="M 400 84 C 400 20, 220 20, 220 84" fill="none" stroke="#f87171" stroke-width="2.5" stroke-dasharray="5 7" stroke-opacity="0.8"/>
+    <path d="M 214 74 L 220 86 L 228 76" fill="none" stroke="#f87171" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.8"/>
+    <text x="310" y="30" class="mono" font-size="15" fill="#f87171" text-anchor="middle">FAIL → mesmo PR</text>
+
+    <g class="sans" font-size="17" font-weight="600" text-anchor="middle">
+      <circle cx="40" cy="110" r="26" fill="#1c2130" stroke="#3a4256" stroke-width="2"/>
+      <text x="40" y="116" fill="#c9cfdc" class="mono" font-size="15">#N</text>
+      <text x="40" y="168" fill="#c9cfdc">issue</text>
+
+      <circle cx="220" cy="110" r="26" fill="#1c2130" stroke="#3a4256" stroke-width="2"/>
+      <text x="220" y="116" fill="#c9cfdc" class="mono" font-size="15">PR</text>
+      <text x="220" y="168" fill="#c9cfdc">implement</text>
+
+      <circle cx="400" cy="110" r="26" fill="#1c2130" stroke="#3a4256" stroke-width="2"/>
+      <text x="400" y="116" fill="#c9cfdc" class="mono" font-size="15">QA</text>
+      <text x="400" y="168" fill="#c9cfdc">verify</text>
+
+      <circle cx="560" cy="110" r="30" fill="url(#brand)" class="pulse"/>
+      <circle cx="560" cy="110" r="30" fill="url(#brand)"/>
+      <text x="560" y="117" fill="#0b0d12" font-size="20" font-weight="800">✓</text>
+      <text x="560" y="168" fill="#ff8a4c">merge</text>
+      <text x="560" y="190" fill="#8b93a7" class="mono" font-size="13">(você)</text>
+    </g>
+
+    <g class="mono" font-size="13" fill="#6b7387" text-anchor="middle">
+      <text x="130" y="232">sonnet · worktree</text>
+      <text x="310" y="232">opus · contexto limpo</text>
+      <text x="480" y="232">gate humano</text>
+    </g>
+  </g>
+</svg>

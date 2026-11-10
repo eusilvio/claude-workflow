@@ -1,146 +1,286 @@
-# flow
+<div align="center">
 
-Plugin do Claude Code para o ciclo **issue → implementação → QA → merge**, com o GitHub como memória do projeto.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+  <img src="assets/banner-light.svg" alt="flow - issue, implement, verify, merge" width="100%">
+</picture>
 
-Cada estágio roda numa cabeça separada: quem escreve a spec não implementa, quem implementa não avalia, e o merge é sempre humano. O resultado é um PR que chega com evidência de que funciona, não com a promessa de que deveria funcionar.
+<br>
 
-```
-/flow:issue "botão de salvar orçamento não persiste o desconto" --agent
-```
+[![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-e8613a?style=flat-square&logo=anthropic&logoColor=white)](https://code.claude.com/docs/en/plugins)
+[![versão](https://img.shields.io/badge/versão-2.0.0-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
+[![modelos](https://img.shields.io/badge/opus_·_sonnet_·_haiku-roteados_por_estágio-1a1d24?style=flat-square)](#-modelos-e-custo)
+[![merge](https://img.shields.io/badge/merge-sempre_humano-c2410c?style=flat-square)](#-guardrails)
 
-Esse comando investiga o código e abre a issue. Depois cria um worktree só para ela, implementa, abre o PR, roda um QA independente contra o app de verdade e corrige até passar (máximo de 3 rodadas). Ao final, entrega o número do PR para você mergear. Sua sessão fica livre o tempo todo.
+**Uma frase vira issue especificada, PR implementado e QA aprovado,<br>
+cada etapa numa cabeça diferente, enquanto você continua trabalhando.**
+
+[Instalar](#-instalação) · [Como funciona](#-como-funciona) · [Comandos](#-comandos) · [Critérios executáveis](#-critérios-executáveis) · [FAQ](#-faq)
+
+</div>
+
+<br>
+
+<p align="center">
+  <img src="assets/demo.svg" alt="Terminal: /flow:issue com --agent investiga, abre a issue #231, cria o worktree, implementa, abre o PR #232, QA reprova o critério C4, o implementer corrige no mesmo PR, QA aprova 6/6 e devolve /flow:merge 232" width="860">
+</p>
 
 ---
 
-## Instalação
+## O problema
 
-**Pré-requisitos:** Claude Code ≥ 2.1.275, `gh` autenticado (`gh auth login`), `git`, `python3` e `jq` (este só para o backlog headless).
+Pedir para um agente "corrigir o bug" funciona até o dia em que não funciona. O padrão de falha é sempre o mesmo:
+
+- **Ele avalia o próprio trabalho.** Quem escreveu o código lê o diff, acha que está certo e diz que terminou. O teste que ele escreveu passa, porque testa o que ele *acha* que o código faz.
+- **A spec mora na sua cabeça.** "Corrige o desconto" não diz o que acontece com orçamentos antigos, nem qual erro aparece com a lista vazia. O agente escolhe sozinho e você descobre em produção.
+- **Seu checkout vira refém.** Enquanto ele trabalha, você não pode trocar de branch nem mexer em nada.
+
+## A ideia
+
+O **flow** separa o trabalho em estágios que não confiam um no outro:
+
+<table>
+<tr>
+<td width="25%" valign="top">
+
+**1 · Spec**<br>
+<sub>sua sessão</sub>
+
+Investiga o código, pergunta o que só você sabe e abre uma issue com `path:linha`, contratos e critérios **executáveis**.
+
+</td>
+<td width="25%" valign="top">
+
+**2 · Implement**<br>
+<sub>`flow:implementer` · sonnet</sub>
+
+Implementa num **worktree próprio**, roda os checks escopados ao diff e abre o PR. Não sabe o que você pensou, só o que está escrito.
+
+</td>
+<td width="25%" valign="top">
+
+**3 · QA**<br>
+<sub>`flow:qa` · opus</sub>
+
+Contexto limpo, nunca viu o código. Roda os comandos da issue e exercita a API e os dados. **Default é FAIL.**
+
+</td>
+<td width="25%" valign="top">
+
+**4 · Merge**<br>
+<sub>você</sub>
+
+Gates de CI, QA e review do diff. É o único passo irreversível, e por isso o único que nenhum agente consegue executar.
+
+</td>
+</tr>
+</table>
+
+Quem escreve a spec não implementa. Quem implementa não avalia. Quem avalia não edita código. **Quem mergeia é você.**
+
+<br>
+
+## ⚡ Instalação
 
 ```bash
 claude plugin marketplace add eusilvio/claude-workflow
 claude plugin install flow@claude-workflow
 ```
 
-O repositório é privado: o `marketplace add` usa as credenciais git da sua máquina. Se você não usa chave SSH no GitHub, rode `gh auth setup-git` antes, ou exporte `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`.
+Pronto. Na próxima sessão os comandos `/flow:*` aparecem no menu e os hooks já estão ativos.
 
-Para atualizar: `claude plugin update flow@claude-workflow`, depois `/reload-plugins` na sessão.
+<details>
+<summary><b>Pré-requisitos e acesso ao repo privado</b></summary>
 
-### Para quem mantém o plugin
+<br>
 
-Clone o repo e registre o diretório local como marketplace. Plugins com `source` relativo são lidos direto do diretório, então qualquer edição vale no próximo `/reload-plugins`, sem reinstalar:
+- Claude Code ≥ 2.1.275
+- `gh` autenticado (`gh auth login`), `git`, `python3`
+- `jq`, só para o [backlog headless](#backlog-headless)
+
+O `marketplace add` usa as credenciais git da sua máquina. Sem chave SSH no GitHub, rode `gh auth setup-git` antes, ou exporte `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`.
+
+Para atualizar: `claude plugin update flow@claude-workflow` e, na sessão, `/reload-plugins`.
+
+</details>
+
+<details>
+<summary><b>Desenvolvendo o próprio plugin</b></summary>
+
+<br>
+
+Registre o clone como marketplace local. Plugins com `source` relativo são lidos direto do diretório, então qualquer edição vale no próximo `/reload-plugins`, sem reinstalar:
 
 ```bash
 git clone git@github.com:eusilvio/claude-workflow.git ~/Documentos/Projetos/claude-workflow
 claude plugin marketplace add ~/Documentos/Projetos/claude-workflow
 claude plugin install flow@claude-workflow
-claude plugin validate ~/Documentos/Projetos/claude-workflow/plugins/flow   # antes de cada push
+
+# antes de cada push
+claude plugin validate ~/Documentos/Projetos/claude-workflow/plugins/flow
 ```
 
----
+</details>
 
-## O ciclo
+<br>
+
+## 🔁 Como funciona
 
 ```mermaid
 flowchart LR
-    A["/flow:issue<br/>/flow:feature"] -->|"issue #N"| B["/flow:implement N"]
-    B -->|"PR"| C["/flow:verify N"]
-    C -->|"FAIL"| B
-    C -->|"PASS"| D["/flow:merge PR"]
-    D -->|"quando for release"| E["/flow:release PR"]
+    U(["você descreve"]) --> I["/flow:issue<br/>/flow:feature"]
+    I -->|"ISSUE:N"| W[["worktree<br/>../repo-wt/N"]]
+    W --> M["flow:implementer<br/>(sonnet)"]
+    M -->|"PR: url"| Q["flow:qa<br/>(opus)"]
+    Q -->|"VERIFY:FAIL<br/>mesmo PR, mesmo agente"| M
+    Q -->|"VERIFY:PASS"| H(["/flow:merge<br/>você"])
+    Q -.->|"3 FAILs"| X(["volta pra você:<br/>a spec tem um problema"])
+
+    classDef you fill:#c2410c,stroke:#c2410c,color:#fff
+    classDef stop fill:#fee2e2,stroke:#dc2626,color:#7f1d1d
+    class U,H you
+    class X stop
 ```
 
-| Comando | O que faz | Termina com |
-|---|---|---|
-| `/flow:issue <descrição>` | Investiga o código e abre uma issue de correção ou melhoria: mapa `path:linha`, contratos, decisões em aberto e critérios de sucesso executáveis | `ISSUE:<n>` |
-| `/flow:feature <descrição>` | Igual, para algo que ainda não existe: onde vai morar, qual padrão espelhar, o que é MVP | `ISSUE:<n>` |
-| `/flow:implement <n>` | Lê a issue, passa pelo gate de decisões em aberto, implementa, faz self-review, roda os checks escopados ao diff e abre o PR com `Closes #n` | `PR: <url>` |
-| `/flow:verify <n>` | QA por comportamento: roda os comandos `verify:` da issue, exercita a API e os dados, e posta o `## QA report` na issue. Nunca avalia lendo o diff | `VERIFY:PASS` / `FAIL` / `BLOCKED` |
-| `/flow:merge <pr>` | Gates de CI, QA e review do diff, depois squash merge, apaga branch e worktree, fecha as issues | relatório |
-| `/flow:release <pr>` | Merge commit da branch de integração na default, preservando a de integração | relatório |
+Com `--agent`, um comando roda a cadeia inteira em **background**. Sua sessão fica livre, e você pode disparar várias issues em paralelo, porque cada uma tem o próprio worktree:
 
-`/flow:merge` e `/flow:release` só rodam quando **você** digita o comando: o Claude não consegue chamá-los sozinho (`disable-model-invocation`).
-
-### Modo autônomo: `--agent`
-
-```
-/flow:issue "descrição" --agent
-/flow:feature "descrição" --agent
-/flow:implement N --agent
+```text
+/flow:issue "orçamento não aplica desconto quando o cliente é filial" --agent
+/flow:feature "exportar lista de O.S. em CSV com os filtros atuais" --agent
+/flow:implement 231 --agent          # issue já existe: implementa aqui e encadeia o QA
 ```
 
-Com `--agent`, o comando vira orquestrador:
+Os estágios conversam por `SendMessage`: no round 2, o implementer ainda tem o código na cabeça e o QA ainda tem a evidência do FAIL. Ninguém recomeça do zero, e por isso um round de correção custa uma fração do primeiro.
 
-1. Abre a issue (em `issue`/`feature`).
-2. Cria um worktree só dela em `../<repo>-wt/N`, com os `.env*` copiados e as dependências instaladas pelo lockfile (pnpm, npm, yarn ou bun). O seu checkout não muda de branch.
-3. Sobe o `flow:implementer` em background, que termina em `PR: <url>`.
-4. Sobe o `flow:qa` em background, no mesmo worktree, que termina com um veredito.
-5. Em `FAIL`, devolve os achados ao **mesmo** implementer via `SendMessage` e pede o round seguinte ao **mesmo** QA. Os dois mantêm o contexto entre rounds.
-6. Para em `PASS` e entrega `/flow:merge <pr>`. Nunca faz merge.
+<br>
 
-Como cada issue tem seu worktree e os estágios rodam em background, dá para disparar várias issues na mesma sessão.
+## 🧰 Comandos
 
-### Backlog headless
+| | Comando | Faz | Termina com |
+|:-:|---|---|---|
+| 📝 | `/flow:issue <descrição>` | Investiga o código e abre issue de correção ou melhoria: mapa `path:linha`, contratos entre camadas, decisões em aberto, critérios com `verify:` | `ISSUE:<n>` |
+| ✨ | `/flow:feature <descrição>` | Para o que ainda não existe: onde vai morar, qual padrão espelhar, o que é MVP e o que fica de fora | `ISSUE:<n>` |
+| 🔨 | `/flow:implement <n>` | Gate de decisões em aberto, implementação, self-review, checks escopados ao diff e PR com `Closes #n` | `PR: <url>` |
+| 🔍 | `/flow:verify <n>` | QA por comportamento: roda os `verify:`, testa os caminhos de falha, posta o `## QA report` na issue | `VERIFY:*` |
+| 🚢 | `/flow:merge <pr>` | Gates de CI, QA e diff, squash merge, apaga branch e worktree, fecha as issues | relatório |
+| 🏷️ | `/flow:release <pr>` | Merge commit da branch de integração na default, preservando as duas | relatório |
 
-Vários itens em paralelo, sem sessão interativa, cada um num `claude -p` próprio:
+`/flow:merge` e `/flow:release` têm `disable-model-invocation`: **só rodam quando você digita**. Nenhum agente, skill ou script consegue chamá-los.
 
-```bash
-# na raiz do repo alvo; o script fica dentro do plugin instalado
-PIPE=$(find ~/.claude/plugins ~/Documentos/Projetos/claude-workflow -path '*flow/scripts/pipeline.sh' 2>/dev/null | head -1)
+<br>
 
-$PIPE backlog.md
-$PIPE "fix: botão X não salva" "feat: exportar CSV"
+## ✅ Critérios executáveis
 
-PIPELINE_JOBS=3    # paralelismo (default 3)
-PIPELINE_YOLO=1    # --dangerously-skip-permissions em vez da allowlist
-```
-
-Formato do `backlog.md`, uma linha por item:
-
-```
-- [ ] fix: <descrição>     -> /flow:issue --agent
-- [ ] feat: <descrição>    -> /flow:feature --agent
-```
-
-Ao terminar, o script marca cada linha: `[x]` para QA PASS (com o link do PR), `[?]` quando precisa de decisão humana e `[!]` quando falhou. Os logs ficam em `.pipeline-logs/`.
-
----
-
-## Critérios executáveis
-
-Cada critério de sucesso da issue traz a prova junto, numa linha `verify:`:
+O critério de sucesso não é texto bonito: ele vem com a prova embutida.
 
 ```markdown
 ## Success criteria
 - [ ] C1 Desconto aplicado uma única vez no total do orçamento
   verify: `npx vitest run src/modules/quotes/__tests__/discount.test.ts -t "applies discount once"` -> 1 passed
-- [ ] C2 POST sem itens é rejeitado
-  verify: `curl -s -o /dev/null -w '%{http_code}' -X POST $API/v1/quotes -d '{}'` -> 400
+- [ ] C2 Orçamento sem itens é rejeitado
+  verify: `curl -s -o /dev/null -w '%{http_code}' -X POST $API/v1/quotes -d '{"itens":[]}'` -> 400
 - [ ] C3 Badge "com desconto" aparece na lista
-  verify: MANUAL - /orcamentos, perfil comercial, abrir lista, badge laranja na linha do orçamento
+  verify: MANUAL - /orcamentos, perfil comercial, a linha do orçamento mostra o badge laranja
 ```
 
-O QA roda cada comando exatamente como está escrito e só depois testa os caminhos de falha em volta dele. Isso tira do QA a parte cara e subjetiva: deduzir como provar cada critério.
+**Por que isso importa:**
+- O QA roda cada comando **exatamente como está escrito** e só depois testa os vizinhos (campo ausente, tipo errado, id inexistente, sem autenticação). Ele não precisa deduzir como provar um critério, que é a parte cara e subjetiva.
+- Todo critério precisa ser **discriminante**: ficar vermelho se o agente escolher a outra interpretação plausível. Um critério que passa nos dois casos não certifica nada.
+- `MANUAL` é exceção (aparência de UI). No modo `--agent` não há humano olhando, então esses critérios saem como `UNVERIFIED`, **nunca** como PASS.
 
-`MANUAL` é exceção, reservada para aparência de UI e fluxos que nenhum comando alcança. No modo `--agent` não há humano olhando, então esses critérios saem como `UNVERIFIED`, nunca como PASS.
+<details>
+<summary><b>Ver uma issue completa gerada pelo <code>/flow:issue</code></b></summary>
 
----
+<br>
 
-## Modelos e custo
+```markdown
+Investigated at: 51ff112a
 
-O plugin segue a lógica de [Which Claude model should you build with?](https://claude.dev/blog/which-claude-model-should-you-build-with/): edição e julgamento ficam no modelo forte, e trabalho fácil de conferir vai para o modelo barato.
+## Problem
+`buildQuoteTotals` (apps/api/src/modules/quotes/calc.ts:58) aplica `discountPct` sobre o
+subtotal e `applyQuoteDiscount` (service.ts:142) aplica de novo antes de persistir.
+Orçamentos com desconto saem com o desconto em dobro no total.
+
+## Map
+- apps/api/src/modules/quotes/service.ts:142 - applyQuoteDiscount - segunda aplicação
+- apps/api/src/modules/quotes/calc.ts:58 - buildQuoteTotals - primeira aplicação
+- Types: QuoteTotals (packages/shared/src/quotes.ts:21) consumido em calc.ts:58, pdf/quote.ts:33
+- Claims: o PDF lê `totals.total` e não recalcula - verified by
+  `grep -n "discount" apps/api/src/modules/pdf/quote.ts` (0 hits)
+
+## Scope
+- Desconto aplicado em um único lugar (calc.ts); o service passa a só persistir
+- Out of scope: recalcular orçamentos já emitidos (decisão comercial, ver Open decisions)
+
+## Open decisions
+- Orçamentos já salvos com desconto duplicado
+  Recommended resolution: não alterar; só orçamentos criados ou editados após o deploy
+
+## Success criteria
+- [ ] C1 Desconto de 10% sobre subtotal 1000 resulta em total 900
+  verify: `npx vitest run src/modules/quotes/__tests__/calc.test.ts -t "discount once"` -> 1 passed
+- [ ] C2 Regressão: o teste fica vermelho na base e verde na branch
+  verify: gate de regressão do qa-criteria
+- [ ] C3 `applyQuoteDiscount` não existe mais
+  verify: `grep -rn "applyQuoteDiscount" apps/api/src` -> 0 hits
+- [ ] C4 Orçamento sem itens é rejeitado
+  verify: `curl -s -o /dev/null -w '%{http_code}' -X POST $API/v1/quotes -d '{"itens":[]}'` -> 400
+```
+
+</details>
+
+<details>
+<summary><b>Ver um QA report postado pelo <code>flow:qa</code></b></summary>
+
+<br>
+
+```markdown
+## QA report - round 1 @ 7c1e9a0
+
+**Verdict: FAIL** (3 de 4 PASS, 1 FAIL, 0 UNVERIFIED)
+
+Exercitado por HTTP contra a API real (`http://127.0.0.1:3901/v1`, banco `app_test`),
+com conferência das linhas no Postgres depois de cada escrita.
+
+| Critério | Resultado | Evidência |
+|---|---|---|
+| C1 desconto aplicado uma vez | PASS | vitest calc.test.ts -t "discount once" -> 1 passed |
+| C2 regressão | PASS | base: 1 failed (total 810) · branch: 1 passed (total 900) |
+| C3 sem lógica duplicada | PASS | grep applyQuoteDiscount apps/api/src -> 0 hits |
+| C4 orçamento sem itens rejeitado | FAIL | POST /v1/quotes {"itens":[]} -> 500 "Cannot read properties of undefined (reading 'reduce')" |
+
+### Defects
+1. `apps/api/src/modules/quotes/calc.ts:61` - `itens.reduce` sem guarda para lista vazia.
+   Validar `itens.min(1)` no schema Zod (schemas.ts:14) para responder 400.
+
+### Not tested
+- Escopo dos checks: vitest related (3 arquivos, 41 testes) | não coberto: suíte completa da API
+```
+
+</details>
+
+<br>
+
+## 🧠 Modelos e custo
+
+Cada peça roda no modelo que o trabalho dela pede: edição e julgamento ficam no modelo forte, e leitura fácil de conferir vai para o barato. É a mesma lógica de [*Which Claude model should you build with?*](https://claude.dev/blog/which-claude-model-should-you-build-with/).
 
 | Peça | Modelo | Por quê |
 |---|---|---|
-| Sua sessão (`/flow:issue`, `/flow:feature`, `/flow:implement` interativo) | o da sessão; recomendado **Opus 5.5 · medium** | investigação e decisões |
-| `flow:implementer` | **sonnet** | a issue já é uma spec fechada, e trabalho guiado por spec é a faixa do Sonnet |
-| `flow:qa` | **opus** | julgamento cético; rebaixar o QA é como um FAIL vira PASS |
-| `flow:explorer` | **haiku** | varreduras amplas de "onde está / quem consome" (só leitura) |
-| `flow:log-reader` | **haiku** | resume log vermelho longo para não inflar o contexto caro |
-| `/flow:merge`, `/flow:release` | **sonnet** | passos mecânicos com gates |
+| Sua sessão (`issue`, `feature`, `implement` interativo) | **Opus 5.5 · medium** *(recomendado)* | investigação e decisões |
+| `flow:implementer` | **Sonnet** | a issue é uma spec fechada, e trabalho guiado por spec é a faixa do Sonnet |
+| `flow:qa` | **Opus** | julgamento cético; rebaixar o QA é como um FAIL vira PASS |
+| `flow:explorer` | **Haiku** | varreduras de "onde está / quem consome", só leitura |
+| `flow:log-reader` | **Haiku** | log vermelho de 2 mil linhas vira 5 linhas para o modelo caro |
+| `/flow:merge` · `/flow:release` | **Sonnet** | passos mecânicos com gates |
 
-**O pipeline nunca escala sozinho.** Não troca de modelo, não sobe o esforço entre rounds e não usa Fable. Uma issue que falha 3 vezes volta para você, porque o problema geralmente está na spec, e um modelo maior implementaria a spec errada com a mesma fidelidade. Se for usar Fable, use à mão (`/model fable`), numa sessão nova, para migração grande ou arquitetura.
+> [!IMPORTANT]
+> **O pipeline nunca escala sozinho.** Não troca de modelo, não sobe o esforço entre rounds e não usa Fable. Três FAILs seguidos voltam para você, porque uma issue que não converge tem problema na spec, e um modelo maior implementaria a spec errada com a mesma fidelidade.
 
-Configuração recomendada no seu `~/.claude/settings.json` (o plugin não mexe nele):
+<details>
+<summary><b>Settings recomendados</b> (o plugin não mexe no seu <code>settings.json</code>)</summary>
+
+<br>
 
 ```json
 {
@@ -150,11 +290,50 @@ Configuração recomendada no seu `~/.claude/settings.json` (o plugin não mexe 
 }
 ```
 
-Opcional: para o `Explore` embutido rodar em Haiku em vez do modelo da sessão, crie `~/.claude/agents/Explore.md` com `name: Explore` e `model: haiku`. Agente de plugin não consegue substituir o Explore, por isso essa configuração fica no seu usuário.
+Opcional: para o `Explore` embutido rodar em Haiku em vez do modelo da sessão, crie `~/.claude/agents/Explore.md` com `name: Explore` e `model: haiku`. Agente de plugin não consegue substituir o Explore, então isso fica no seu usuário.
 
----
+Fable fica para uso manual (`/model fable`, numa sessão nova, partindo de um plano curto), em migração grande ou decisão de arquitetura.
 
-## Linhas de pipeline
+</details>
+
+<br>
+
+## 🛡️ Guardrails
+
+São regras determinísticas, aplicadas em hooks e não no prompt. Instalou o plugin, estão ativos:
+
+| | Hook | Bloqueia |
+|:-:|---|---|
+| 🚫 | `guard-bash` | commit com `Co-Authored-By` · `gh pr merge` ou push na default **dentro de subagente** · force-push na default em qualquer contexto |
+| 🧹 | `biome-on-edit` | erro de lint no arquivo que acabou de ser editado, devolvido no mesmo turno (só em repo com `biome.json`) |
+| 🧾 | `verdict-guard` | `flow:qa` ou `flow:implementer` terminando sem a linha de veredito |
+
+**O que a automação nunca faz:**
+- Merge, push na default, fechar issue. A cadeia para em `VERIFY:PASS`.
+- Rodar a suíte inteira por reflexo. Os checks são escopados ao diff, e o relatório diz o que rodou **e o que não rodou**: "todos os testes passaram" depois de um subconjunto é falso verde.
+- Avaliar lendo o código. O QA só abre o diff depois de observar o comportamento, e só para apontar `path:linha` de um defeito que já constatou.
+- Mexer no seu checkout. Tudo acontece em `../<repo>-wt/<N>`.
+
+<br>
+
+## 📦 O que o seu repo precisa ter
+
+| | Para quê |
+|---|---|
+| **`CLAUDE.md` com os comandos** de lint, typecheck e teste | os estágios rodam exatamente esses |
+| **File Map** no `CLAUDE.md` *(opcional, recomendado)* | índice de uma linha por arquivo, consultado antes de qualquer grep |
+| **Regra de base do PR** *(se não for a default)* | ex.: "PRs vão para `development`" |
+| `docs/memory/qa-playbook.md` | criado pelo próprio QA no primeiro round: como subir o app, autenticar e semear dados |
+| Skill de checks própria em `.claude/skills/` *(opcional)* | vale mais que os comandos genéricos |
+
+<br>
+
+## 📚 Referência
+
+<details>
+<summary><b>Linhas de pipeline</b></summary>
+
+<br>
 
 Toda etapa termina com uma linha sozinha, que o orquestrador ou o script lê. Prosa não vale como veredito.
 
@@ -162,82 +341,99 @@ Toda etapa termina com uma linha sozinha, que o orquestrador ou o script lê. Pr
 |---|---|---|
 | `ISSUE:<n>` | issue aberta | implementar |
 | `PR: <url>` | PR aberto | QA |
-| `VERIFY:PASS` | QA verde | `/flow:merge <pr>` (humano) |
+| `VERIFY:PASS` | QA verde | `/flow:merge <pr>` |
 | `VERIFY:FAIL` | QA vermelho | round de correção no mesmo PR |
-| `VERIFY:BLOCKED <motivo>` | QA não conseguiu avaliar, ou 3 rounds sem convergir | humano decide |
+| `VERIFY:BLOCKED <motivo>` | QA não conseguiu avaliar, ou 3 rounds sem convergir | você decide |
 | `PIPELINE:SKIPPED open-decisions` | issue tem decisão sem `Recommended resolution` | responder e rodar `/flow:implement N` |
 | `PIPELINE:SKIPPED spec-mismatch` | issue não bate com o código | defeito da issue, não da implementação |
-| `PIPELINE:FAILED <motivo>` | check vermelho ou base inexistente | humano decide |
+| `PIPELINE:FAILED <motivo>` | check vermelho ou base inexistente | você decide |
 
----
+</details>
 
-## Guardrails (hooks)
+<details id="backlog-headless">
+<summary><b>Backlog headless</b>: N itens em paralelo, sem sessão aberta</summary>
 
-São regras determinísticas, aplicadas fora do prompt. Vêm com o plugin e não precisam de configuração.
-
-| Hook | Evento | Faz |
-|---|---|---|
-| `guard-bash.py` | `PreToolUse` · Bash | nega commit com `Co-Authored-By`; nega `gh pr merge` e push na default dentro de subagente; nega force-push na default em qualquer contexto |
-| `biome-on-edit.py` | `PostToolUse` · Edit/Write | roda `biome check` no arquivo editado e devolve o erro no mesmo turno (só em repo com `biome.json`) |
-| `verdict-guard.py` | `SubagentStop` | `flow:qa` e `flow:implementer` não terminam sem a linha de veredito |
-
-O que a automação **nunca** faz:
-
-- Merge, push na branch default ou fechar issue. A cadeia para em `VERIFY:PASS`.
-- Commit com co-autoria de IA.
-- Rodar a suíte inteira por reflexo. Os checks são escopados ao diff e o relatório diz o que rodou e o que não rodou. Escrever "todos os testes passaram" depois de rodar só um subconjunto é falso verde.
-- Avaliar lendo o código. O QA só abre o diff depois de observar o comportamento, e só para localizar um defeito que já constatou.
-
----
-
-## O que o repo alvo precisa ter
-
-- **`CLAUDE.md`** com os comandos de lint, typecheck e teste. Se tiver um **File Map** (índice com uma linha por arquivo), os comandos consultam ele antes de qualquer grep.
-- **Regra de base do PR** no `CLAUDE.md`, quando não for a branch default (ex.: "PRs vão para `development`").
-- **`docs/memory/qa-playbook.md`** (o QA cria sozinho na primeira rodada): setup estável de QA, como subir o app, autenticar e semear dados. Guarda só o setup, nunca critério de issue.
-- **Skill de checks própria** em `.claude/skills/` (opcional): quando existe, ela vale mais que os comandos genéricos do `scoped-checks`.
-
----
-
-## Estrutura
-
-```
-.claude-plugin/marketplace.json     marketplace "claude-workflow"
-plugins/flow/
-├── .claude-plugin/plugin.json
-├── skills/
-│   ├── issue/ feature/ implement/ verify/ merge/ release/   ← comandos /flow:*
-│   └── issue-spec/ feature-spec/ agent-pipeline/ qa-criteria/
-│       scoped-checks/ pr-delivery/ repo-conventions/          ← apoio (não aparecem no menu)
-├── agents/      implementer · qa · explorer · log-reader
-├── hooks/       hooks.json + guard-bash · biome-on-edit · verdict-guard
-└── scripts/     wt.sh · pipeline.sh · sync-codex.py · sync-agy.py
-```
-
-### Worktrees (`wt.sh`)
+<br>
 
 ```bash
-wt.sh add N [base]   # cria ../<repo>-wt/N a partir de origin/<base>, copia .env*, instala deps
+# na raiz do repo alvo
+PIPE=$(find ~/.claude/plugins ~/Documentos/Projetos/claude-workflow -path '*flow/scripts/pipeline.sh' 2>/dev/null | head -1)
+
+$PIPE backlog.md
+$PIPE "fix: botão X não salva" "feat: exportar CSV"
+
+PIPELINE_JOBS=3    # paralelismo (default 3)
+PIPELINE_YOLO=1    # --dangerously-skip-permissions em vez da allowlist
+```
+
+`backlog.md`, uma linha por item:
+
+```
+- [ ] fix: <descrição>     -> /flow:issue --agent
+- [ ] feat: <descrição>    -> /flow:feature --agent
+```
+
+Ao terminar, o script marca cada linha: `[x]` para QA PASS (com o link do PR), `[?]` quando precisa de decisão humana e `[!]` quando falhou. Os logs ficam em `.pipeline-logs/`.
+
+</details>
+
+<details>
+<summary><b>Worktrees</b> (<code>wt.sh</code>)</summary>
+
+<br>
+
+```bash
+wt.sh add N [base]   # ../<repo>-wt/N a partir de origin/<base>, copia .env*, instala deps pelo lockfile
 wt.sh path N         # caminho, se existir
 wt.sh python N       # .venv nos services/* com pyproject (só se o diff toca Python)
 wt.sh rm N|branch    # remove (o /flow:merge chama depois do merge)
 wt.sh ls
 ```
 
-### Codex e Antigravity
+Detecta pnpm, npm, yarn ou bun pelo lockfile.
 
-O mesmo workflow pode ser espelhado em outros CLIs. O plugin continua sendo a fonte da verdade: os scripts geram cópias traduzidas e removem as que ficaram obsoletas.
+</details>
 
-```bash
-python3 plugins/flow/scripts/sync-codex.py [repo ...]   # ~/.agents/skills/flow-*, ~/.codex/agents/flow-*.toml, hooks
-python3 plugins/flow/scripts/sync-agy.py                # ~/.gemini/config/skills/flow-*
+<details>
+<summary><b>Estrutura do plugin</b></summary>
+
+<br>
+
+```
+.claude-plugin/marketplace.json        marketplace "claude-workflow"
+plugins/flow/
+├── .claude-plugin/plugin.json
+├── skills/
+│   ├── issue · feature · implement · verify · merge · release     → /flow:*
+│   └── issue-spec · feature-spec · agent-pipeline · qa-criteria
+│       scoped-checks · pr-delivery · repo-conventions              → apoio (fora do menu)
+├── agents/   implementer · qa · explorer · log-reader
+├── hooks/    hooks.json · guard-bash · biome-on-edit · verdict-guard
+└── scripts/  wt.sh · pipeline.sh · sync-codex.py · sync-agy.py
 ```
 
----
+</details>
 
-## Migrando da versão 1 (comandos em `~/.claude`)
+<details>
+<summary><b>Codex e Antigravity</b></summary>
 
-| Antes | Agora |
+<br>
+
+O mesmo workflow pode ser espelhado em outros CLIs. O plugin continua sendo a fonte da verdade: os scripts geram cópias traduzidas (`flow-*`) e removem as que ficaram obsoletas.
+
+```bash
+python3 plugins/flow/scripts/sync-codex.py [repo ...]   # ~/.agents/skills, ~/.codex/agents, ~/.codex/hooks.json
+python3 plugins/flow/scripts/sync-agy.py                # ~/.gemini/config/skills
+```
+
+</details>
+
+<details>
+<summary><b>Migrando da v1</b> (comandos soltos em <code>~/.claude</code>)</summary>
+
+<br>
+
+| v1 | v2 |
 |---|---|
 | `/create-issue` | `/flow:issue` |
 | `/create-feature` | `/flow:feature` |
@@ -245,9 +441,66 @@ python3 plugins/flow/scripts/sync-agy.py                # ~/.gemini/config/skill
 | `/verify-issue` | `/flow:verify` |
 | `/close-issue-dev` | `/flow:merge` |
 | `/close-issue` | `/flow:release` |
-| agentes `issue-implementer` / `issue-qa` | `flow:implementer` / `flow:qa` |
+| `issue-implementer` · `issue-qa` | `flow:implementer` · `flow:qa` |
 | `~/.claude/scripts/issue-pipeline.sh` | `plugins/flow/scripts/pipeline.sh` |
 
-Issues e QA reports abertos na v1 continuam válidos: o formato não mudou, só ganhou a linha `verify:`. Depois de instalar o plugin, remova os arquivos antigos de `~/.claude/commands`, `agents`, `skills`, `hooks` e `scripts`, e tire do `settings.json` os hooks que apontavam para eles. Sem isso, os comandos aparecem duplicados e os hooks rodam duas vezes.
+Issues e QA reports da v1 continuam válidos: o formato só ganhou a linha `verify:`. Depois de instalar o plugin, remova os arquivos antigos de `~/.claude/{commands,agents,skills,hooks,scripts}` e tire do `settings.json` os hooks que apontavam para eles. Sem isso, os comandos aparecem duplicados e os hooks rodam duas vezes.
 
-O experimento `wf` (`/spec`, `/build`, `/audit`) foi descontinuado. A única ideia dele que se mostrou útil, os critérios executáveis, entrou no `flow`. O código continua no histórico do git (`f7736e1`).
+O experimento `wf` (`/spec`, `/build`, `/audit`) foi descontinuado. A ideia dele que vingou, os critérios executáveis, entrou no flow. O código continua no histórico (`f7736e1`).
+
+</details>
+
+<br>
+
+## ❓ FAQ
+
+<details>
+<summary><b>Por que não deixar um agente só fazer tudo?</b></summary>
+
+<br>
+
+Porque quem escreveu o código é a pior pessoa para julgá-lo. Na prática, o agente encontra o bug e em seguida se convence de que é "menor", "fora do escopo" ou "um follow-up". O `flow:qa` nunca viu a implementação, começa no FAIL e tem uma lista explícita de raciocínios proibidos ("a intenção está clara", "funciona na maior parte").
+
+</details>
+
+<details>
+<summary><b>E se a issue estiver errada?</b></summary>
+
+<br>
+
+O implementer confere cada `path:linha` citado antes de começar. Se o código não bate, ele para com `PIPELINE:SKIPPED spec-mismatch` em vez de "consertar" código que estava certo. Decisões sem resposta registrada param com `open-decisions` e voltam para você.
+
+</details>
+
+<details>
+<summary><b>E UI? O QA testa tela?</b></summary>
+
+<br>
+
+Ele não automatiza browser. No modo interativo, devolve um roteiro de clique a clique para você executar, e a sua resposta vira a evidência. No `--agent`, critérios só de UI saem como `UNVERIFIED`, com o motivo, e o `/flow:merge` mostra todos eles antes de você confirmar.
+
+</details>
+
+<details>
+<summary><b>Quanto custa um ciclo?</b></summary>
+
+<br>
+
+O grosso fica no Sonnet (implementação) e no Opus (QA). Leitura de log e varredura de código vão para o Haiku, e os checks rodam só no que o diff alcança. O que mais economiza, porém, é uma issue bem escrita: cada ambiguidade que a spec deixa custa um round de QA, e um round custa mais que a investigação que teria evitado ele.
+
+</details>
+
+<details>
+<summary><b>Funciona em qualquer stack?</b></summary>
+
+<br>
+
+Os comandos vêm do `CLAUDE.md` do repo. O `scoped-checks` traz receitas para vitest, jest, biome, eslint, tsc e pytest, e o `wt.sh` instala dependências com pnpm, npm, yarn ou bun. Fora disso, uma skill de checks em `.claude/skills/` do repo tem prioridade.
+
+</details>
+
+<br>
+
+<div align="center">
+<sub>Feito para quem prefere revisar evidência a revisar promessa.</sub>
+</div>
