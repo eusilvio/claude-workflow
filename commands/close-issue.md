@@ -3,7 +3,6 @@ description: Merge a release PR into the default branch (merge commit), preservi
 argument-hint: <pr-number>
 allowed-tools: Bash(gh:*), Bash(git:*)
 model: sonnet
-disable-model-invocation: true
 ---
 
 Merge release PR #$ARGUMENTS into the default branch.

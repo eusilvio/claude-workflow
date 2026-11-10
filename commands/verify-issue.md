@@ -1,6 +1,6 @@
 ---
 description: Exercise the running app against an issue's success criteria and grade it, in a worktree of the PR branch. Never grades by reading the diff.
-argument-hint: <issue-number> [--auto]
+argument-hint: ISSUE_NUMBER [--auto]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(~/.claude/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill
 ---
 
@@ -63,11 +63,18 @@ the last report has no sha, the sha is not an ancestor of HEAD (rebase/force
 push), or the delta touches shared plumbing (schema, middleware, `packages/*`,
 config, migrations) that every criterion goes through.
 
-From the issue body extract, verbatim:
-- every `## Success criteria` checkbox
-- the `## How to verify` block
-- every `## Implementer notes` -> `Edge cases` line (each edge case is a test
-  case, not a footnote)
+From the issue body extract, verbatim (headings may be in English or Portuguese):
+- every checkbox under `## Success criteria` / `## Critérios de sucesso`;
+- every row in a success-criteria table (`Critério`, `Caso`, `Esperado`,
+  `Como provar`);
+- the `## How to verify` / `## Como verificar` block;
+- every edge case under `## Implementer notes` / `## Notas do implementador`,
+  including a prose list introduced by `Edge cases` / `Casos de borda`.
+
+Preserve the issue's identifiers (`A1`, `C9`, `E18`) in notes and in the report.
+Each edge case is a test case, not a footnote. Group criteria and edge cases in
+separate report tables when the issue does so; do not flatten a large contract
+into vague combined rows.
 
 That list is the contract. You grade against it and nothing else. If the
 issue has no success criteria, do not invent them: report
@@ -199,13 +206,21 @@ behavior stays FAIL.
 
 ## 5. Report
 
-Post ONE comment on the issue (`gh issue comment N -R $REPO`), and on the PR
-if one exists, in this exact shape:
+Post exactly ONE canonical QA comment, on the issue (`gh issue comment N -R
+$REPO`). **Do not duplicate the report on the PR.** The issue is the contract and
+the fix loop reads it there; duplicating the same report in two threads creates
+noise and two sources of truth.
+
+Use this shape, expanding the optional sections only when there is evidence for
+them:
 
 ```
 ## QA report - round <n> @ <short-sha of HEAD you tested>
 
 **Verdict: FAIL** (2 of 7 criteria)
+
+Exercitado por HTTP contra a API real (`http://127.0.0.1:3901/api/v1`, banco
+`semeia_test`), com conferencia das linhas no Postgres depois de cada escrita.
 
 | Criterion | Result | Evidence |
 |---|---|---|
@@ -215,22 +230,55 @@ if one exists, in this exact shape:
 | <criterion text> | PASS | usuario seguiu os passos e confirmou: "deu certo" |
 | <criterion text> | PASS | herdado round 1: delta nao toca |
 
+### Edge cases
+
+| Case | Result | Evidence |
+|---|---|---|
+| <edge case from the issue> | PASS | 1x 201 + 3x 409; one row persisted |
+
 ### Defects
 1. `src/routes/tasks.ts:41` - destructures `req.body.title` without guarding
    an absent body. Guard: `const { title } = req.body ?? {}`.
+
+### Findings outside the criteria
+1. <observed behavior that the issue does not specify; human decision, does not
+   silently change the verdict>
 
 ### Not tested
 - <anything you could not reach, and why>
 - Escopo dos checks: <o que rodou> | nao coberto: <o que ficou de fora>
 ```
 
-State what you did not test. A silent gap reads as a pass.
+**Editorial style:** the report must read like a polished QA document, not terse
+pipeline telemetry. Follow the presentation established by issue #1162:
 
-**Evidence column: one line, <=120 chars, per criterion.** The shape is
-`<request or action> -> <observed result>`. Trim bodies to the part that
-proves the verdict. This report is re-read by the fix loop and by the next QA
-round, so every byte you paste here you pay for again, twice. Raw dumps stay
-in your `$LOG` files; reference them, do not inline them.
+- verdict summary gives the full distribution (`19 de 24 PASS, 0 FAIL, 5
+  UNVERIFIED`), not only `5 of 5`;
+- a short execution-context paragraph comes before the tables;
+- every criterion keeps its issue id and gets its own row; preserve the issue's
+  groups (A/B/C) with labels or separate tables when that improves scanning;
+- edge cases get their own table and are never buried in `Not tested`;
+- `Extras observed` is concise prose for counter-probes and adjacent flows;
+- `Defects`, `Findings outside the criteria`, and `Not tested` are visibly
+  separate so a human can distinguish blockers, decisions, and coverage gaps;
+- use concrete Portuguese prose and accents. Do not abbreviate criterion text so
+  aggressively that the reader has to reopen the issue to understand the row.
+
+State what you did not test. A silent gap reads as a pass. Before the tables, add
+one short paragraph saying how behavior was exercised (real HTTP/service/data,
+base URL and test database when applicable). After edge cases, a compact
+`Extras observed` paragraph may record useful counter-probes and adjacent-flow
+checks. Keep defects separate from findings outside the criteria: only defects
+against the contract affect the verdict.
+
+**Evidence column: one compact line per criterion.** The shape is `<request or
+action> -> <observed result>`. Include enough state to prove the criterion: HTTP
+status/error code plus the persisted row or invariant when relevant. Do not
+replace behavioral evidence with only a test-suite count, and do not merge
+several distinct criteria into one generic row to make the table shorter. Trim
+bodies to the fragment that proves the verdict; raw dumps stay in `$LOG` files.
+The report is re-read by the fix loop and the next QA round, so be precise, not
+verbose.
 
 **Then persist what you learned about how to test this app.** The playbook
 lives at `docs/memory/qa-playbook.md` unless CLAUDE.md names another path.

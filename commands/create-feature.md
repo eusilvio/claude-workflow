@@ -1,8 +1,7 @@
 ---
 description: Investigate the surrounding code and open a well-specified new-feature issue. With --agent, chains implementation + QA as background subagents in a dedicated worktree.
 argument-hint: <short feature description> [--agent]
-allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(~/.claude/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage
-disable-model-invocation: true
+allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(~/.claude/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion
 ---
 
 Turn the description below into a NEW-FEATURE issue an agent can implement
@@ -33,6 +32,44 @@ any grep; grep only what the index does not cover. Batch the resolved
 candidates into ONE parallel Read/Grep message. Note the analogous patterns
 (flow, error handling, naming) in the issue body so the implementer does not
 rediscover them.
+
+## 1.5 Ask what the request does not say - MANDATORY GATE
+
+The code tells you WHERE and HOW. Only the user knows WHAT SHOULD HAPPEN.
+Before writing, list every observable behavior the feature needs that is
+neither stated in the description nor already fixed by an existing
+analogous flow. Typical gaps:
+
+- **Success:** what the user sees/where they go after it works (redirect
+  target, toast text, list refresh, modal closes, stays on page).
+- **Failure:** what is shown on error, validation rules and their messages.
+- **Who:** which role/plan sees it; what the others see (hidden, disabled,
+  upsell).
+- **Data:** which fields, required vs optional, defaults.
+- **Entry point:** where the user triggers it (which screen, button, menu).
+- **MVP edge:** what is explicitly NOT in the first version.
+
+Example: "add a login form" says nothing about where success lands, what an
+invalid password shows, or whether there is "forgot password". Those are
+questions, not recommendations.
+
+For each gap the code cannot answer: **ask, do not invent.** Batch them in
+ONE `AskUserQuestion` call (up to 4 questions; put your recommendation as
+the first option, marked "(Recommended)", based on the analogue you found).
+More than 4 gaps -> ask the 4 that change the most behavior, then a second
+call. Write the answers into the issue as settled facts (MVP / Success
+criteria), not as Open decisions.
+
+Do NOT ask about things the code answers (where it lives, pattern to mirror,
+naming) - those stay as Open decisions with `Recommended resolution:` per
+step 2.
+
+**No user available** (`AskUserQuestion` fails or is unavailable, e.g.
+headless `claude -p` from `issue-pipeline.sh`): put each unanswered gap under
+`## Open decisions` WITHOUT a `Recommended resolution:` line, prefixed
+`NEEDS USER:`. That makes `/fix-issue --auto` stop with
+`PIPELINE:SKIPPED open-decisions` instead of shipping a guess. This is the
+one exception to "every item carries a Recommended resolution".
 
 ## 2. Write the issue
 
@@ -92,7 +129,8 @@ its own wrong assumptions instead of tripping on them.
 A feature issue always carries `## Open decisions`. Step 2 already requires a
 `Recommended resolution:` on every item, so `--auto` can proceed - but if the
 agent comes back with `PIPELINE:SKIPPED open-decisions`, one of your items is
-missing that line. That is your defect: relay the items and the agent's
+missing that line. If it is a `NEEDS USER:` item from step 1.5, that is
+expected: relay the question. Otherwise it is your defect: relay the items and the agent's
 recommendations so the user answers and reruns `/fix-issue <number>`.
 
 React to every other verdict as `agent-pipeline` describes: `VERIFY:PASS`

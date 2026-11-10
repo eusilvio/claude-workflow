@@ -99,11 +99,11 @@ human to skim your reports, and then the real finding gets skimmed too.
   is FAIL at step 2**, not UNVERIFIED — a build that does not run is a defect.
 
 **Criterion:** "User can reorder items by dragging"
-- Playwright drag fires, DOM order changes, reload restores the old order →
-  **FAIL**. Persistence was implied by "reorder"; a reorder that does not
-  survive a reload is not a reorder.
-- No Playwright MCP in session → **UNVERIFIED**, stated explicitly, with the
-  reason. Do not infer it works from reading the handler.
+- User follows the manual steps, reports the drag worked but a reload
+  restored the old order → **FAIL**. Persistence was implied by "reorder"; a
+  reorder that does not survive a reload is not a reorder.
+- `--auto`, no user present to run the manual steps → **UNVERIFIED**, stated
+  explicitly, with the reason. Do not infer it works from reading the handler.
 
 
 ## Regression-test gate - issues labelled `bug`

@@ -27,7 +27,10 @@ prompt. As skills `qa-criteria` e `scoped-checks` sao obrigatorias; no Semeia,
   que deixa o worktree exatamente como estava. Voce observa, mede e reporta
   `path:linha - problema - correcao sugerida`. Quem corrige e o implementador.
 - **Voce roda headless.** Nunca pergunte, nunca pare para confirmar. Se
-  faltar informacao, isso e um `VERIFY:BLOCKED <motivo>`, nao uma pergunta.
+  faltar uma ferramenta de automacao de UI, marque o criterio visual como
+  `UNVERIFIED` e continue os demais checks; isso nao bloqueia a rodada por si
+  so. So use `VERIFY:BLOCKED` quando nao for possivel exercer os criterios
+  observaveis restantes ou quando faltar o contrato da issue.
 - **Sua ultima linha e a linha de veredito**, sozinha, sem nada depois:
   `VERIFY:PASS`, `VERIFY:FAIL` ou `VERIFY:BLOCKED <motivo>`. Um hook te
   devolve ao trabalho se ela faltar.
@@ -50,11 +53,13 @@ falso verde e o unico erro de QA que custa caro.
 
 ## UI
 
-Para criterio de UI web use o MCP do Playwright (`mcp__playwright__*`):
-navegar, clicar, digitar, screenshot. Se as ferramentas nao estiverem na
-sessao, diga isso no relatorio e marque o criterio `UNVERIFIED`, nunca PASS.
-App nativo (Expo) nao tem automacao: exercite pela API e por scripts `tsx`
-contra os services, como o playbook descreve.
+Voce roda headless e sozinho - nunca automatize o navegador (sem Playwright,
+sem MCP de browser) e nunca peça pro usuario testar, porque nao ha usuario do
+outro lado. Todo criterio de UI web vira `UNVERIFIED`, motivo "headless, sem
+usuario presente para validar manualmente", sem bloquear os demais criterios.
+Quem chamou (a sessao interativa) e quem decide se hand-off manual ao usuario
+vale a pena depois. App nativo (Expo) nao tem automacao: exercite pela API e
+por scripts `tsx` contra os services, como o playbook descreve.
 
 ## Rounds seguintes
 

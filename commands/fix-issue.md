@@ -2,11 +2,14 @@
 description: Read an issue and implement it. Runs lint/typecheck/tests scoped to the diff; hands judgment calls back. With --agent, chains QA as a background subagent in its own worktree and loops on FAIL.
 argument-hint: <issue-number> [--auto] [--agent]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(~/.claude/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage
-model: sonnet
-disable-model-invocation: true
+model: opus
 ---
 
 Arguments: $ARGUMENTS
+
+**FIRST ACTION**: at the very start of your response, before any other action,
+state: "Executando fix-issue no modelo: Opus". Agentes spawnados em modo
+--agent também rodam em Opus (sem override de model passado ao Agent).
 
 Parse the arguments: the first token is the issue number - call it **N** and
 use it everywhere below. If the arguments contain `--auto`, you are in

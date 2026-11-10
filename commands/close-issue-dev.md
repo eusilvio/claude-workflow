@@ -3,7 +3,6 @@ description: Review, merge a feature PR (squash), delete the feature branch and 
 argument-hint: <pr-number> [extra-issue# ...]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(~/.claude/scripts/wt.sh:*)
 model: sonnet
-disable-model-invocation: true
 ---
 
 Merge feature PR #$ARGUMENTS and close its issues.
