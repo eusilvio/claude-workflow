@@ -3,6 +3,7 @@ name: implement
 description: Read a GitHub issue and implement it - bug or feature. Runs lint/typecheck/tests scoped to the diff, opens the PR with Closes #N. With --agent, chains QA as a background subagent in its own worktree and loops on FAIL.
 argument-hint: <issue-number> [--auto] [--agent]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*)
+model: sonnet
 ---
 
 Arguments: $ARGUMENTS

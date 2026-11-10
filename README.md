@@ -8,7 +8,7 @@
 <br>
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-e8613a?style=flat-square&logo=anthropic&logoColor=white)](https://code.claude.com/docs/en/plugins)
-[![versão](https://img.shields.io/badge/versão-2.4.0-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
+[![versão](https://img.shields.io/badge/versão-2.4.1-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
 [![modelos](https://img.shields.io/badge/opus_·_sonnet_·_haiku-roteados_por_estágio-1a1d24?style=flat-square)](#modelos)
 [![merge](https://img.shields.io/badge/merge-sempre_humano-c2410c?style=flat-square)](#guardrails)
 
@@ -407,8 +407,8 @@ Cada peça roda no modelo que o trabalho dela pede: edição e julgamento ficam 
 
 | Peça | Modelo | Por quê |
 |---|---|---|
-| Sua sessão (`issue`, `feature`, `implement` interativo) | **Opus 5.5 · medium** *(recomendado)* | investigação e decisões |
-| `flow:implementer` | **Sonnet** | a issue é uma spec fechada, e trabalho guiado por spec é a faixa do Sonnet |
+| Sua sessão (`/flow:issue`, `/flow:feature`) | **Opus 5.5 · medium** *(recomendado)* | investigação e decisões |
+| `/flow:implement` e `flow:implementer` | **Sonnet** | a issue é uma spec fechada, e trabalho guiado por spec é a faixa do Sonnet; mesmo modelo no modo interativo e no `--agent` |
 | `flow:qa` | **Opus** | julgamento cético; rebaixar o QA é como um FAIL vira PASS |
 | `flow:explorer` | **Haiku** | varreduras de "onde está / quem consome", só leitura |
 | `flow:log-reader` | **Haiku** | log vermelho de 2 mil linhas vira 5 linhas para o modelo caro |
