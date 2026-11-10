@@ -2,7 +2,7 @@
 name: implement
 description: Read a GitHub issue and implement it - bug or feature. Runs lint/typecheck/tests scoped to the diff, opens the PR with Closes #N. With --agent, chains QA as a background subagent in its own worktree and loops on FAIL.
 argument-hint: <issue-number> [--auto] [--agent]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*)
 ---
 
 Arguments: $ARGUMENTS
@@ -114,8 +114,11 @@ defects only - the things visible in the text of the diff itself:
 - Pattern violations vs the analogue you mirrored
 - Leftovers: debug logs, commented-out code, TODOs you added, stubbed
   returns you meant to replace
-- File Map / DB map entries the repo's CLAUDE.md demands for new, moved or
-  removed files and schema changes
+- File-map rows for new, moved or removed files and schema changes: run
+  `${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py check --changed <base>` - it lists every changed file missing from
+  the repo's map docs (`MISSING`) and every row whose file your diff
+  removed or renamed (`ORPHAN`). Add or fix those rows in the same diff, in
+  the map's own format. No map docs in the repo: nothing to do.
 
 Fix what you find, then diff again until clean.
 
@@ -141,6 +144,12 @@ State the scope you ran. "Green" after a subset run means nothing that can see
 the diff broke - it does not mean the suite is green.
 
 If the issue's `## How to verify` names a command, run that one too.
+
+**Run the repo's QA traps yourself.** If the QA playbook
+(`docs/memory/qa-playbook.md` or the path CLAUDE.md names) has
+`## Armadilhas de teste`, run the `Como testar` probe of every trap whose
+`Gatilho` matches your diff, and fix what it catches before opening the PR.
+QA will run them anyway; finding it here costs one step instead of a round.
 
 **What you hand back:** anything whose verdict is a judgment call - does the
 UI feel right, is the flow sensible, does it look correct on a real screen.

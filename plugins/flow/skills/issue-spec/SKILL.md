@@ -186,3 +186,5 @@ Run before posting. Each miss is fixed in the draft, not noted as a caveat.
 - [ ] Any "single source of truth" requirement has a grep criterion.
 - [ ] Checklist puts the shared change first; checkpoints marked if >1
       shippable behavior.
+- [ ] Every QA trap whose trigger matches this change is carried in a
+      `verify:` or an edge case, cited as `(T<n>)`.

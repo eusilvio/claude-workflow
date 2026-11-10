@@ -2,7 +2,7 @@
 name: merge
 description: Review and squash-merge a feature PR after CI, QA and diff gates, delete the branch and its worktree, and close the linked issues. Human-only.
 argument-hint: <pr-number> [extra-issue# ...]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*)
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*)
 model: sonnet
 disable-model-invocation: true
 ---
@@ -76,7 +76,10 @@ Extract `headRefName` (feature branch to delete) and `baseRefName`. If
 cannot reveal: secrets or credentials committed, destructive migrations,
 dependencies added without need, auth or permission checks removed, changed
 lines that trace to no criterion in the issue, schema changes without the
-matching docs the repo's CLAUDE.md demands.
+matching docs the repo's CLAUDE.md demands. Run
+`${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py check --changed <baseRefName>` inside the PR's worktree (or after
+`gh pr checkout`): `MISSING`/`ORPHAN` lines are minor findings - list them,
+they do not block.
 
 Apply the calibration in the `qa-criteria` skill: you are reviewing code you
 did not write and have no stake in landing. "The intent is clear" and "minor,

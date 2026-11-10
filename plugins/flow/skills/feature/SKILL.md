@@ -2,7 +2,7 @@
 name: feature
 description: Investigate the surrounding code and open a well-specified new-feature issue. With --agent, chains implementation + QA as background subagents in a dedicated worktree.
 argument-hint: <short feature description> [--agent]
-allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion
+allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*)
 ---
 
 Turn the description below into a NEW-FEATURE issue an agent can implement
@@ -28,9 +28,14 @@ The feature does not exist yet - there is nothing to map. Investigate the
 SURROUNDINGS: the module where it should live, analogous patterns to mirror,
 and the integration points it will touch.
 
-**File Map first.** Resolve paths from the File Map index in CLAUDE.md before
-any grep; grep only what the index does not cover. Batch the resolved
-candidates into ONE parallel Read/Grep message. Note the analogous patterns
+**Codemap first, grep last.** `${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py find <term> [term ...]` answers
+"where is X" in one call: symbols with `path:line` (functions, types, HTTP
+routes, DB tables, pages), each with the file's purpose from the repo's file
+map when it has one. Line numbers are recomputed for changed files on every
+query, so they are never stale. `${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py file <path>` gives a file's outline
+before you open it. Grep only for what the index cannot see (string literals,
+call sites, config keys).
+Batch the resolved candidates into ONE parallel Read message. Note the analogous patterns
 (flow, error handling, naming) in the issue body so the implementer does not
 rediscover them.
 
@@ -86,6 +91,13 @@ guessed - and EVERY item carries a `Recommended resolution:` line so
 `/flow:implement --auto` can proceed. The issue body is the ONLY spec the
 implementer gets (Implementer notes: files to create in dependency order,
 edge cases). Do NOT post a separate implementer comment.
+
+**Use the repo's QA traps.** If the QA playbook (`docs/memory/qa-playbook.md`
+or the path CLAUDE.md names) has `## Armadilhas de teste`, read it before
+writing criteria. Every trap whose `Gatilho` matches this change becomes part
+of the issue: its probe goes into the matching criterion's `verify:` or into
+an edge case, citing the trap (`(T7)`). A trap QA has to remember is a round
+lost; a trap the spec already carries is a bug that never ships.
 
 ## 3. Validate the citations - MANDATORY GATE
 

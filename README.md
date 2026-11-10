@@ -8,14 +8,14 @@
 <br>
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-e8613a?style=flat-square&logo=anthropic&logoColor=white)](https://code.claude.com/docs/en/plugins)
-[![versão](https://img.shields.io/badge/versão-2.0.0-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
+[![versão](https://img.shields.io/badge/versão-2.2.0-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
 [![modelos](https://img.shields.io/badge/opus_·_sonnet_·_haiku-roteados_por_estágio-1a1d24?style=flat-square)](#-modelos-e-custo)
 [![merge](https://img.shields.io/badge/merge-sempre_humano-c2410c?style=flat-square)](#-guardrails)
 
 **Uma frase vira issue especificada, PR implementado e QA aprovado,<br>
 cada etapa numa cabeça diferente, enquanto você continua trabalhando.**
 
-[Instalar](#-instalação) · [Como funciona](#-como-funciona) · [Comandos](#-comandos) · [Critérios executáveis](#-critérios-executáveis) · [FAQ](#-faq)
+[Instalar](#-instalação) · [Como funciona](#-como-funciona) · [Comandos](#-comandos) · [Critérios executáveis](#-critérios-executáveis) · [QA que aprende](#qa-aprende) · [Codemap](#codemap) · [FAQ](#-faq)
 
 </div>
 
@@ -261,6 +261,87 @@ com conferência das linhas no Postgres depois de cada escrita.
 
 <br>
 
+<a id="qa-aprende"></a>
+
+## 🧪 O QA aprende com o projeto
+
+Todo projeto tem um jeito próprio de enganar quem testa: o mock que ignora o `where`, o seed que não tem filial, o 201 sem linha gravada, a lista vazia que vira 500. O `flow:qa` guarda isso no `docs/memory/qa-playbook.md` do repo, numa seção de **armadilhas de teste**. Cada armadilha é uma sonda pronta, com o gatilho que diz quando aplicá-la:
+
+```markdown
+### T7 · Lista vazia em cálculo agregado
+- **Gatilho:** critério que soma, conta ou faz média de itens de um registro
+- **Armadilha:** escape - o QA testou só com itens; `[]` gerava 500 no `reduce` (#231)
+- **Como testar:** POST com `"itens": []` -> esperar 400 com mensagem, nunca 500
+- **Origem:** #231 round 1, #248 round 1 · vista 2x · última 2026-11-10
+```
+
+**O ciclo:**
+
+```mermaid
+flowchart LR
+    Q["flow:qa<br/>encontra"] -->|"registra Tn"| P[("qa-playbook.md<br/>armadilhas")]
+    P -->|"vira verify: e edge case"| I["/flow:issue<br/>/flow:feature"]
+    P -->|"roda a sonda antes do PR"| M["flow:implementer"]
+    P -->|"sonda obrigatória"| Q
+    P -.->|"vista 3x"| A(["sugere automatizar:<br/>teste, lint, regra"])
+```
+
+- **O que vira armadilha**, em ordem de valor:
+  1. **escape**: bug que passou por um QA aprovado. O QA detecta sozinho pelo `Origin:` da issue de bug.
+  2. **veredito errado do próprio QA**.
+  3. **falso verde**: teste verde na base, `related` com 0 testes, mock que ignora o filtro.
+  4. **sonda de classe de defeito**: uma que pegou um bug e vale para outras features.
+  5. **armadilha de setup**: algo que custou tempo nesta rodada e vai custar na próxima.
+
+  Bug pontual que não ensina nada sobre como testar não entra.
+- **Quem usa:**
+  - a issue já nasce com a sonda no `verify:` (citando `T7`);
+  - o implementer roda as sondas que casam com o diff antes de abrir o PR;
+  - para o QA, aplicar uma armadilha que casa é obrigatório, e pular uma deixa o round incompleto.
+- **Higiene:**
+  - entrada repetida não duplica, só soma `vista Nx`;
+  - o limite é de 30 armadilhas;
+  - quando uma armadilha é vista 3 vezes, o QA sugere transformá-la em algo automático (teste, lint, regra no `CLAUDE.md`), porque memória serve para o que ainda não dá para automatizar.
+
+O playbook é commitado no próprio PR, então o aprendizado chega na branch principal junto com o código que o gerou.
+
+<br>
+
+<a id="codemap"></a>
+
+## 🗺️ Codemap: índice de código que não envelhece
+
+Mapa de arquivos mantido à mão (uma linha por arquivo, caminho e função) é ótimo até envelhecer, e ele envelhece em silêncio. O `codemap` junta duas camadas na hora da consulta:
+
+| Camada | De onde vem | Atualização |
+|---|---|---|
+| **Símbolos com linha**: funções, tipos, rotas HTTP, tabelas, páginas | extraídos do código | recalculados **a cada consulta**, só nos arquivos que mudaram |
+| **Função do arquivo**: "o que esse arquivo faz" | os mapas que o repo já tem (`docs/**`, linhas `` | `caminho` | função | ``) | escritos por gente; o `check` acusa quando envelhecem |
+
+```text
+$ codemap.py find discount limit
+packages/db/src/schema/discount-limits.ts:5        table  discount_limits     · limites de desconto por papel/usuário
+apps/api/src/modules/commercial/routes.ts:62       route  POST /v1/discount-limits
+apps/api/src/modules/commercial/service.ts:446     fn     resolveUserDiscountLimit
+apps/api/src/modules/quotes/service.ts:512         fn     assertDiscountLimit
+
+$ codemap.py check
+MISSING  apps/web/src/api/billing.ts - add a row to docs/app-web/componentes.md
+ORPHAN   docs/app-web/rotas.md: `routes/.../QuoteViewDrawer.tsx` (file not found)
+codemap check (whole repo): 5 map docs, 760 rows, 4 orphan, 411 missing
+```
+
+- **Rápido:** cerca de 2 s para indexar 2 mil arquivos na primeira vez e menos de 0,1 s depois. O cache fica em `.git/` (um por worktree, nunca commitado).
+- **Sem dependências:** Python stdlib. Entende TS/JS, Python, Go e Rust, rotas Fastify/Express/FastAPI, tabelas Drizzle e rotas do TanStack Router.
+- **Quem usa:**
+  - o `flow:explorer` (haiku) consulta o codemap antes de qualquer grep;
+  - o `/flow:issue` cita `path:linha` direto dele;
+  - o `/flow:implement` roda `check --changed` no self-review e corrige o mapa no mesmo PR;
+  - o `/flow:merge` lista o que faltou.
+- **Sem mapa no repo:** a camada de símbolos funciona igual.
+
+<br>
+
 ## 🧠 Modelos e custo
 
 Cada peça roda no modelo que o trabalho dela pede: edição e julgamento ficam no modelo forte, e leitura fácil de conferir vai para o barato. É a mesma lógica de [*Which Claude model should you build with?*](https://claude.dev/blog/which-claude-model-should-you-build-with/).
@@ -321,9 +402,9 @@ São regras determinísticas, aplicadas em hooks e não no prompt. Instalou o pl
 | | Para quê |
 |---|---|
 | **`CLAUDE.md` com os comandos** de lint, typecheck e teste | os estágios rodam exatamente esses |
-| **File Map** no `CLAUDE.md` *(opcional, recomendado)* | índice de uma linha por arquivo, consultado antes de qualquer grep |
+| **File Map** em `docs/` *(opcional, recomendado)* | linhas `` | `caminho` | função | ``; o codemap junta com os símbolos e o `check` mantém em dia |
 | **Regra de base do PR** *(se não for a default)* | ex.: "PRs vão para `development`" |
-| `docs/memory/qa-playbook.md` | criado pelo próprio QA no primeiro round: como subir o app, autenticar e semear dados |
+| `docs/memory/qa-playbook.md` | criado pelo próprio QA no primeiro round: setup (subir, autenticar, semear) e armadilhas de teste |
 | Skill de checks própria em `.claude/skills/` *(opcional)* | vale mais que os comandos genéricos |
 
 <br>
@@ -409,7 +490,7 @@ plugins/flow/
 │       scoped-checks · pr-delivery · repo-conventions              → apoio (fora do menu)
 ├── agents/   implementer · qa · explorer · log-reader
 ├── hooks/    hooks.json · guard-bash · biome-on-edit · verdict-guard
-└── scripts/  wt.sh · pipeline.sh · sync-codex.py · sync-agy.py
+└── scripts/  codemap.py · wt.sh · pipeline.sh · sync-codex.py · sync-agy.py
 ```
 
 </details>

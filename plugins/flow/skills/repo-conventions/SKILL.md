@@ -10,9 +10,13 @@ Never assume script names or patterns. Detect them in the current repo.
 
 ## File Map (check first)
 
-If `CLAUDE.md` has a File Map — a one-line-per-file navigation index — use it to
-resolve paths before grepping. It is cheaper and more accurate than scanning.
-Only grep for what the map does not cover.
+Use `${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py find <terms>` before grepping. It merges two layers: symbols with
+line numbers (extracted from the code, refreshed per changed file on every
+query, so never stale) and the one-line purpose of each file from the repo's
+File Map docs (markdown rows `| \`path\` | purpose |`), when it has them.
+`${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py file <path>` outlines a file before you read it. Only grep for what the
+index does not cover. `${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py check` lists files missing from the File Map and
+rows pointing at files that no longer exist.
 
 ## Detecting check commands
 

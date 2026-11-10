@@ -30,10 +30,11 @@ set -uo pipefail
 
 LOGDIR=".pipeline-logs"
 WT_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt.sh"
+CODEMAP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/codemap.py"
 CLAUDE="${CLAUDE_BIN:-claude}"
 JOBS="${PIPELINE_JOBS:-3}"
 
-ALLOWED_TOOLS="Agent,SendMessage,Skill,Read,Edit,Write,Grep,Glob,Bash(gh:*),Bash(git:*),Bash(pnpm:*),Bash(npx:*),Bash(npm:*),Bash(make:*),Bash(docker:*),Bash(tsx:*),Bash(curl:*),Bash(cd:*),Bash(ls:*),Bash(cat:*),Bash(grep:*),Bash(yarn:*),Bash(bun:*),Bash($WT_SH:*)"
+ALLOWED_TOOLS="Agent,SendMessage,Skill,Read,Edit,Write,Grep,Glob,Bash(gh:*),Bash(git:*),Bash(pnpm:*),Bash(npx:*),Bash(npm:*),Bash(make:*),Bash(docker:*),Bash(tsx:*),Bash(curl:*),Bash(cd:*),Bash(ls:*),Bash(cat:*),Bash(grep:*),Bash(yarn:*),Bash(bun:*),Bash($WT_SH:*),Bash($CODEMAP:*)"
 
 die() { echo "erro: $*" >&2; exit 1; }
 

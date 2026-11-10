@@ -2,7 +2,7 @@
 name: verify
 description: QA an issue's PR by exercising the running app against the issue's success criteria, in a worktree of the PR branch, and post the QA report. Never grades by reading the diff.
 argument-hint: <issue-number> [--auto]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*)
 ---
 
 Arguments: $ARGUMENTS
@@ -78,6 +78,12 @@ Each edge case is a test case, not a footnote. Group criteria and edge cases in
 separate report tables when the issue does so; do not flatten a large contract
 into vague combined rows.
 
+**Escape check (label `bug` only).** If the body's `Origin:` line cites an
+earlier issue or PR, look up whether that earlier work got a `VERIFY:PASS`
+(`gh issue view <origin> --json comments -q '[.comments[]|select(.body|startswith("## QA report"))]|last.body' | head -3`).
+If it did, this bug **escaped a QA that passed**: note it - step 5 records why
+the probes missed it. That is the most valuable lesson this loop can learn.
+
 That list is the contract. You grade against it and nothing else. If the
 issue has no success criteria, do not invent them: report
 `VERIFY:BLOCKED no-criteria` and stop - an issue that cannot be failed
@@ -101,8 +107,11 @@ so, otherwise use the worktree too.
 CLAUDE.md points to). Missing is normal on the first round and is not an
 error - note it, rediscover setup the slow way this once, and step 5 writes
 it down so the next round is cheap. It carries the stable setup this repo
-already learned: how to boot, base URL, auth, seed data, endpoint map. Reuse it instead
-of rediscovering. It holds setup only, never an issue's success criteria.
+already learned, in two sections: `## Setup` (how to boot, base URL, auth,
+seed data, endpoint map - reuse it instead of rediscovering) and
+`## Armadilhas de teste` (traps: what already fooled QA in this repo and the
+exact probe that tests it right). Keep the traps list at hand for step 3. It
+never holds an issue's success criteria.
 
 **Checks:** run the repo's real checks - lint, typecheck, tests - scoped to
 the diff exactly as the `scoped-checks` skill defines (changed-file set from
@@ -201,6 +210,12 @@ UI criteria in scope:
 - **Edge cases from the issue**: each one is a test you run, not a box you
   reason about.
 
+- **Traps from the playbook**: for every criterion, check the `Gatilho` of
+  each trap. Every trap whose trigger matches is applied - run its
+  `Como testar` probe on top of the criterion's own `verify:`. A matching
+  trap you skipped makes the round incomplete, not shorter. List the traps
+  applied in the report.
+
 Evidence means observed output. "The handler validates the input" is not
 evidence. The 400 response body is.
 
@@ -258,6 +273,8 @@ Exercitado por HTTP contra a API real (`http://127.0.0.1:3901/api/v1`, banco
 ### Not tested
 - <anything you could not reach, and why>
 - Escopo dos checks: <o que rodou> | nao coberto: <o que ficou de fora>
+
+Armadilhas aplicadas: T3, T7 (ou "nenhuma casou") · Novas/atualizadas: T12
 ```
 
 **Editorial style:** the report must read like a polished QA document, not terse
@@ -298,11 +315,62 @@ Do not gate this on the repo already having a memory convention: the first
 QA round in a repo is exactly the one that has to create it, and a playbook
 that is only written once it already exists never gets written at all.
 
-Append only the stable, reusable setup facts this round taught you - a newly mapped endpoint and its minimal body, an auth or seed
-step, a recurring false-green. Append, never rewrite; never paste this round's
-raw evidence there; never write success criteria there. If you learned
-nothing durable, write nothing. Commit that file on the PR branch so it ships
-with the PR.
+When creating it, start from the template at
+`${CLAUDE_PLUGIN_ROOT}/skills/verify/playbook-template.md`. A playbook from
+before this template (no `## Armadilhas de teste` heading) gets the heading
+appended; existing content stays as is.
+
+**`## Setup`** - append the stable setup facts this round taught you: a newly
+mapped endpoint and its minimal body, an auth or seed step, the port that
+works. Append, never rewrite.
+
+**`## Armadilhas de teste`** - a trap is knowledge about *testing this repo*,
+not about the bug. Write one only when this round produced one of these, in
+order of value:
+
+1. **Escape** - the step 1 escape check fired: a bug passed an earlier QA.
+   Record which probe would have caught it.
+2. **Wrong verdict of your own** - something you believed this round turned
+   out false (a PASS you had to retract, a FAIL that was your setup's fault).
+3. **False green** - a check that passes without proving anything: test
+   green at the base in the regression gate, `related` matching 0 tests, a
+   mock that ignores the filter, a 201 with no row behind it.
+4. **Defect-class probe** - a failure-path probe that caught a real defect
+   and will apply to other features here (empty list, cascade without cache
+   invalidation, timezone at midnight, permission of the sibling role).
+   Record the probe, not the bug.
+5. **Setup trap** - something that cost this round time and will cost the
+   next one too (stale seed, port taken, token expiring mid-run).
+
+Format (exactly; `T<n>` is the next free number):
+
+```
+### T<n> · <short title>
+- **Gatilho:** <when to apply - kind of criterion, code area, diff pattern>
+- **Armadilha:** <falso verde | falso vermelho | escape | setup> - <what fooled you>
+- **Como testar:** <the exact probe: command, payload, query, step order>
+- **Origem:** #<issue> round <r> · vista 1x · última <YYYY-MM-DD>
+```
+
+Maintenance, every time you write:
+
+- **Dedupe first.** If an existing trap has the same `Gatilho` and probe,
+  bump it (`vista <k+1>x`, new `última`, add the issue to `Origem`) instead
+  of adding a new one.
+- **Cap at 30 traps.** Over the cap, merge the closest pair or drop the one
+  with the lowest `vista` and oldest `última`. A list nobody can read in one
+  pass is not applied.
+- **Promote at 3x.** A trap seen 3 times should stop being memory: add a
+  line under `### Findings outside the criteria` suggesting how to make it
+  automatic (a test helper, a lint rule, a CLAUDE.md rule, a schema
+  constraint). The trap stays until the human does it.
+- Never paste raw evidence, never write success criteria, never record a
+  one-off bug that teaches nothing about testing. If you learned nothing
+  durable, write nothing.
+
+Commit the playbook on the PR branch so it ships with the PR (append at the
+end of the section, which keeps merge conflicts between parallel PRs
+trivial).
 
 ## 6. Verdict line
 

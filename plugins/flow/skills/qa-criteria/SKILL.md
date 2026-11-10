@@ -28,6 +28,11 @@ correctly" is a claim, not evidence.
 **One criterion, one verdict.** Never average. Six passes do not offset one
 failure — report the failure.
 
+**The repo's traps are part of the bar.** A criterion whose trigger matches
+a trap in the playbook's `## Armadilhas de teste` is not PASS until that
+trap's probe ran - the trap exists because this exact shortcut already
+produced a wrong verdict here.
+
 **Anything you could not exercise is UNVERIFIED, never PASS.** Missing tool,
 unreachable path, no seed data: say so by name. UNVERIFIED is an honest
 answer; a charitable PASS is a false one.
