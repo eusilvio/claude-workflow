@@ -2,7 +2,7 @@
 name: merge
 description: Review and squash-merge a feature PR after CI, QA and diff gates, delete the branch and its worktree, and close the linked issues. Human-only.
 argument-hint: <pr-number> [extra-issue# ...]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*)
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*)
 model: sonnet
 disable-model-invocation: true
 ---
@@ -99,16 +99,27 @@ gh pr merge <PR> --squash --delete-branch
 `--delete-branch` removes the remote feature branch. If merge fails
 (conflicts, checks failing), report the error and stop. Do NOT force-merge.
 
-Then clean up local state in a single chained call. The pipeline may have
-left a worktree for this branch; remove it first, then the local branch:
+Then clean up local state. The pipeline left a worktree for this branch
+(`wt.sh rm` is a no-op when there is none); remove it first, so the local
+branch is no longer checked out anywhere:
 ```
-${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh rm <headRefName>; git checkout <baseRefName> && git pull origin <baseRefName> && git branch -d <headRefName>
+${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh rm <headRefName>; ${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh rm <issue-number>
 ```
-`wt.sh rm` is a no-op when there is no worktree. `-d` may fail if the local
-feature branch is not fully merged locally; use `-D` only if the PR was
-confirmed merged above. Skip branch deletion when `isCrossRepository` is
-true (fork). If the current checkout is on `<headRefName>` with uncommitted
-changes, stop and tell the user instead of switching.
+
+Update the base **without moving the user's checkout off what they are doing**.
+Check `git branch --show-current` and `git status --porcelain` in the main
+checkout, then pick exactly one:
+
+| Main checkout is on | Do |
+|---|---|
+| `<baseRefName>` | `git pull --ff-only origin <baseRefName>` (uncommitted changes that would be overwritten make it fail: report, do not stash) |
+| `<headRefName>`, clean | `git checkout <baseRefName> && git pull --ff-only origin <baseRefName>` |
+| `<headRefName>`, dirty | stop and tell the user; do not switch |
+| any other branch | `git fetch origin <baseRefName>:<baseRefName>` (fast-forwards the local base without a checkout); never switch the user's branch |
+
+Then `git branch -d <headRefName>` (skip when `isCrossRepository` is true).
+`-d` may fail because the squash commit is not an ancestor; use `-D` only
+because the PR was confirmed merged above.
 
 ## 5. Close the linked issues
 
@@ -126,13 +137,23 @@ gh issue close <N1> -c "Entregue em <baseRefName> via #<PR>. Fecha manualmente p
 - If the union is empty, scan the PR `body` for bare `#N` references and ASK
   the user which of those to close (never close bare references silently).
 
+Close the item in the orchestrator state, for every closed issue:
+`${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py done <N>` (ignore "sem estado":
+the issue never went through `/flow:run`).
+
 ## 6. Confirm
 
 Report: PR URL + merge status, CI status, QA verdict + round number + every
 UNVERIFIED criterion the user is accepting, review verdict (minor findings if
 any), remote+local feature branch and worktree deleted, issues closed
-(numbers), current branch `<baseRefName>` at latest commit.
+(numbers), which branch the main checkout is on and whether the local base
+is at the merged commit.
 
 If the repo has `docs/brain/` and the issue had QA FAILs, open decisions or
 a `bug` label, end with the suggestion `/flow:learn --from <issue>` - those
 are the issues most likely to hold a lesson worth keeping.
+
+If `ls "$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)"` lists a
+`<N>.md` for a merged issue, QA learned something about testing this repo:
+suggest `/flow:learn --playbook` to promote the pending traps into the repo's
+QA playbook.

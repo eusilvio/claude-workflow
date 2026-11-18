@@ -24,14 +24,14 @@ from pathlib import Path
 HOME = Path.home()
 CLAUDE = HOME / ".claude"
 ROOT = Path(__file__).resolve().parents[1]
-ENTRY = ["issue", "feature", "implement", "verify", "merge", "release", "learn"]
+ENTRY = ["issue", "feature", "implement", "verify", "merge", "release", "learn", "run"]
 AGENTS_SKILLS = HOME / ".agents" / "skills"
 CODEX = HOME / ".codex"
 GEN_MARK = "<!-- gerado por scripts/sync-codex.py do plugin flow -->"
 OLD_MARK = "<!-- gerado por ~/.claude/scripts/sync-codex.py -->"
 
 WORKFLOW_SKILLS = [
-    "agent-pipeline", "feature-spec", "issue-spec", "pr-delivery",
+    "agent-pipeline", "brain", "feature-spec", "issue-spec", "pr-delivery",
     "qa-criteria", "repo-conventions", "scoped-checks",
 ]
 EXTRA_SKILLS = ["logo-designer"]  # skills pessoais em ~/.claude/skills

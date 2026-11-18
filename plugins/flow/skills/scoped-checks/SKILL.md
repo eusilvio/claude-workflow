@@ -112,13 +112,28 @@ Not covered: full API suite (1482 tests) did not run this round.
 Never write "all tests passed" when only the subset ran. That sentence is the
 difference between a useful report and a false green.
 
+## Shared database - take the lock
+
+Under `/flow:run` several issues run checks at the same time. When the repo's
+tests, migrations or seeds use one shared database (a fixed test DB whose
+global setup resets the schema, for example), two runs at once wipe each
+other's data and fail at random. Wrap those commands:
+
+```bash
+FLOW_ISSUE=<N> ${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py locked testdb -- pnpm --filter @org/api test -- related ...
+```
+
+It waits while another issue holds `testdb` (printing who), runs the command
+and returns its exit code. Lint and typecheck do not touch the database:
+no lock.
+
 ## Keep green output out of context
 
 A green run is thousands of tokens saying "nothing happened". Redirect, read
 the exit code, and only look at the output when it is red:
 
 ```bash
-LOG=$(mktemp); <check cmd> >"$LOG" 2>&1; rc=$?
+LOG=$(mktemp -p "${FLOW_TMP:-/tmp}"); <check cmd> >"$LOG" 2>&1; rc=$?
 [ $rc -eq 0 ] && tail -3 "$LOG" || tail -60 "$LOG"
 ```
 

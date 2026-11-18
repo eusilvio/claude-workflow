@@ -2,7 +2,7 @@
 name: feature
 description: Investigate the surrounding code and open a well-specified new-feature issue. With --agent, chains implementation + QA as background subagents in a dedicated worktree.
 argument-hint: <short feature description> [--agent]
-allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*)
+allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Write, Skill
 ---
 
 Turn the description below into a NEW-FEATURE issue an agent can implement
@@ -84,7 +84,7 @@ naming) - those stay as Open decisions with `Recommended resolution:` per
 step 2.
 
 **No user available** (`AskUserQuestion` fails or is unavailable, e.g.
-headless `claude -p` from `pipeline.sh`): put each unanswered gap under
+headless `claude -p`, or the `flow:spec` subagent of `/flow:run`): put each unanswered gap under
 `## Open decisions` WITHOUT a `Recommended resolution:` line, prefixed
 `NEEDS USER:`. That makes `/flow:implement --auto` stop with
 `PIPELINE:SKIPPED open-decisions` instead of shipping a guess. This is the
@@ -137,32 +137,25 @@ ISSUE:<number>
 
 ## 6. Chain the implementation (`--agent` only)
 
-You are the orchestrator of a flat two-agent loop, exactly as `agent-pipeline`
-describes: `WT=$(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh add <number> [base])`, then
-`Agent(subagent_type: "flow:implementer", run_in_background: true)` with
-`<number> --auto`, `WT=<path>` and the base, until its notification ends with
-`PR: <url>`; then `Agent(subagent_type: "flow:qa", run_in_background: true)`
-with `<number> --auto`, `WT=<path>`, PR URL and branch; then on `VERIFY:FAIL`
-`SendMessage` the implementer (fix) and the QA agent (round `r+1`) in turn,
-capped at 3 rounds. No `model` override - each agent definition owns its model.
+You wrote the spec; you do not drive the implementation by hand. Hand the
+issue to the orchestrator by invoking the `Skill` tool with skill `flow:run`
+and args `#<number>` (add `--headless` when `AskUserQuestion` is unavailable,
+e.g. under `claude -p`). Invoke it, do not read its file and follow it
+inline: the skill pins the orchestrator to Opus, reading the file would keep
+your current model. It gates the
+issue, creates the worktree, spawns `flow:implementer` and `flow:qa` as
+background subagents, runs the fix/QA loop and stops at "ready to merge".
 
-Pass `--auto` and not `--agent` to the implementer, so it does not spawn its
-own QA one level deeper.
+Do NOT implement the issue yourself, even through the orchestrator's steps:
+the head that invented a wrong assumption implements around it instead of
+tripping on it, which is the whole reason the stages are separate.
 
-Do NOT implement it yourself - the head that wrote the spec implements around
-its own wrong assumptions instead of tripping on them.
+Relay what the orchestrator reports (board, verdicts with evidence, the next
+command `/flow:merge <pr-number>`). The final line of YOUR response stays
+`ISSUE:<number>`, so a wrapping script still parses it - put the chain report
+above that line.
 
-A feature issue always carries `## Open decisions`. Step 2 already requires a
-`Recommended resolution:` on every item, so `--auto` can proceed - but if the
-agent comes back with `PIPELINE:SKIPPED open-decisions`, one of your items is
-missing that line. If it is a `NEEDS USER:` item from step 1.5, that is
-expected: relay the question. Otherwise it is your defect: relay the items and the agent's
-recommendations so the user answers and reruns `/flow:implement <number>`.
-
-React to every other verdict as `agent-pipeline` describes: `VERIFY:PASS`
-reports the PR, worktree, round count and `UNVERIFIED` list, and hands
-`/flow:merge <pr-number>` to the user (the chain never merges);
-`PIPELINE:FAILED` / `VERIFY:BLOCKED` stop and relay the reason.
-
-The final line of YOUR response stays `ISSUE:<number>` - put the chain report
-above it.
+A feature issue always carries `## Open decisions`. The orchestrator's gate
+refuses to start while any item lacks a `Recommended resolution:`; a
+`NEEDS USER:` item from step 1.5 is expected there and becomes a question to
+the user, any other unresolved item is a defect of your step 2.

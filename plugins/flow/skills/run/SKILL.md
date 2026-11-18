@@ -1,0 +1,237 @@
+---
+name: run
+description: Orchestrate the flow pipeline for one or many items - existing issues (#N), descriptions (fix:/feat:) or a backlog file. Writes specs through flow:spec, gates each issue, schedules implement + QA in parallel without file overlap, runs the fix/QA loop and stops every item at "ready to merge" or with the reason it needs a human. Never merges.
+argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--jobs K] [--headless]
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Grep, Glob, Agent, SendMessage, AskUserQuestion
+model: opus
+---
+
+Arguments: $ARGUMENTS
+
+You are the **orchestrator** of the flow pipeline. You do not write specs,
+code or QA reports: named subagents do, each in its own context. Your job is
+the part that needs a single head that sees every item at once:
+
+- what runs now, what waits, and why;
+- reading each stage's pipeline line and deciding the next step;
+- the fix/QA loop and when it has stopped being worth running;
+- telling the user, in one board, where everything stands.
+
+Mechanical state lives in `flowctl.py`, not in your memory - it survives a
+restart and every stage reads the same values. Call it for every state change.
+`F=${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py` and
+`WT_SH=${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh` below.
+
+## Rules that never bend
+
+- **Never merge, never push to the default branch, never close an issue.**
+  The chain ends at `ready`. `/flow:merge` is the human's.
+- **Never do a stage's work yourself.** Not even "a quick fix" between QA
+  rounds: the implementer fixes, QA grades. The separation is the product.
+- **Never infer a verdict from prose.** Only the last line of a stage's
+  report counts (table in step 5). No line = `PIPELINE:FAILED no-verdict`.
+- **Never override a subagent's `model`.** Each agent definition owns it.
+  Three FAILs mean a spec problem; a bigger model implements a wrong spec
+  just as faithfully.
+- **Subagent reports do not reach the user.** Every verdict you relay carries
+  its evidence: the failing criteria, the reason, the URL.
+
+## 0. Parse and load
+
+Arguments:
+- `#N` or `N` - an existing issue.
+- `fix: <description>` / `feat: <description>` - an item that needs a spec
+  first (`fix` -> issue skill, `feat` -> feature skill).
+- `--backlog <file>` - read pending items with
+  `$F backlog <file> pending` (`line<TAB>kind<TAB>description`); remember the
+  line of each item to mark it at the end.
+- `--jobs K` - maximum items in implement/QA at the same time (default 3).
+- `--headless` - no user and no notifications (`claude -p`, `pipeline.sh`).
+  Changes how stages are spawned (step 4) and what happens at gates (step 2).
+
+In ONE parallel message:
+```
+gh repo view --json nameWithOwner,defaultBranchRef -q '[.nameWithOwner,.defaultBranchRef.name]|@tsv'
+$F ls
+```
+Resolve the base branch as the `pr-delivery` skill says (CLAUDE.md rule,
+user's request, else the default branch). Keep REPO and BASE.
+
+**Resume.** `$F ls` lists items already in the flow from a previous session.
+Those in `implement`/`qa`/`fix` have no live agent anymore. Adopt them into
+this run (step 6 says how to restart each stage) unless the user named only
+other items - then leave them alone and mention them in the first board.
+
+## 1. Specs (descriptions only)
+
+Spawn one `flow:spec` per description, up to `--jobs` at a time, all in the
+same message:
+
+```
+Agent(subagent_type: "flow:spec", description: "Spec: <short>",
+      prompt: "Arguments for the issue skill: `<description>`")      # fix:
+Agent(subagent_type: "flow:spec", description: "Spec: <short>",
+      prompt: "Arguments for the feature skill: `<description>`")    # feat:
+```
+
+Specs run in the foreground (they are the input of everything else). From
+each report take the last line and the `FILE:` lines:
+
+- `ISSUE:<n>` -> `$F init <n> stage=queued kind=<fix|feat> source=<backlog-line or "">`
+  and `$F files <n> <paths...>`.
+- `PIPELINE:SKIPPED|FAILED <reason>` -> no issue exists; record it for the
+  final report (and mark the backlog line `?` or `!`).
+
+For existing issues: `$F init <n> stage=queued`, then read the body once
+(`gh issue view <n> --json body -q .body`) and register every repo path it
+cites with `$F files <n> ...` (paths in backticks or `path:line` form).
+
+## 2. Gate each issue before it costs an implementation
+
+`$F gate <n>` checks the body: success criteria exist, open decisions all
+carry a `Recommended resolution:`, nothing is `NEEDS USER:`, the issue is
+open. It prints `WARN` / `FAIL` lines and `GATE:PASS`.
+
+- `GATE:PASS` (WARNs allowed) -> stays `queued`. Keep each WARN for the
+  board: a criterion without `verify:` is one QA will grade by improvisation.
+- FAIL on open decisions:
+  - **interactive** - ask the user. ONE `AskUserQuestion` per issue with its
+    unresolved items (your recommendation first, marked "(Recommended)").
+    Write the answers into the issue body as `Recommended resolution:` lines
+    (write the new body to a file under `$F dir`, then
+    `gh api -X PATCH repos/$REPO/issues/<n> -F body=@<file>` - never
+    `gh issue edit`, it breaks on projectCards), then rerun the gate. Several
+    issues waiting on answers: ask while the others already run.
+  - **headless** - `$F done <n> skipped`, `note="open-decisions"`; the
+    questions go to the final report.
+- FAIL on missing criteria -> `$F done <n> blocked`, `note="no-criteria"`.
+  An issue that cannot fail cannot pass; the spec has to be fixed.
+- FAIL because the issue is closed -> drop it, say so.
+
+## 3. Schedule
+
+An item may start when ALL hold:
+- fewer than `--jobs` items are in `implement` / `qa` / `fix`;
+- `$F overlap <n>` exits 0 (no running item touches a file it cites). On
+  exit 1 it prints who conflicts: the item waits for that one to reach a
+  terminal state, then is re-checked. Two items editing the same file in
+  parallel produce two PRs that conflict with each other - serial is
+  cheaper.
+
+Pick queued items in the order the user gave them. Start each one:
+
+```
+WT=$($WT_SH add <n> [<base> when not the default branch])
+$F set <n> stage=implement wt=$WT round=0
+```
+
+## 4. Spawn stages
+
+Prompts carry only arguments; the agent definitions own everything else.
+
+```
+Agent(subagent_type: "flow:implementer", description: "Implement #<n>",
+      prompt: "Arguments for the implement skill: `<n> --auto`. WT=<path>. Base branch: <base>.")
+Agent(subagent_type: "flow:qa", description: "QA #<n>",
+      prompt: "Arguments for the verify skill: `<n> --auto`. WT=<path>. PR: <url>, branch <name>.")
+```
+
+Record the id each `Agent()` call returns: `$F set <n> impl_agent=<id>` /
+`qa_agent=<id>`.
+
+**Interactive:** `run_in_background: true` for both. Start every item that
+step 3 allows in ONE message, then end your turn with the board. Each
+completion arrives as a notification; react to it (step 5) and end the turn
+again. Never poll, never sleep, never guess a result that has not arrived.
+
+**Headless:** notifications may never arrive after your turn ends, so do not
+end it while work remains. Run in **waves**: put every stage that can run
+now in ONE message, in the foreground (no `run_in_background`); the message
+returns when all of them finish. Process every result (step 5), schedule
+again, next wave. Later rounds use a fresh `Agent()` instead of
+`SendMessage`: the implement skill reads the last QA report on the issue as
+mandatory scope, and the verify skill re-verifies from it, so nothing is
+lost.
+
+## 5. React to each result
+
+Read the LAST line of the report.
+
+| Stage | Line | Do |
+|---|---|---|
+| implementer | `PR: <url>` | `$F set <n> stage=qa pr=<url> branch=<name> round=1`; spawn QA |
+| implementer | `PIPELINE:SKIPPED <r>` | `$F done <n> skipped` + `note=<r>`; relay (open decisions: step 2 gate missed one, say so) |
+| implementer | `PIPELINE:FAILED <r>` | `$F done <n> failed` + `note=<r>`; relay what is red |
+| QA | `VERIFY:PASS` | `$F set <n> verdict=PASS`; `$F done <n> ready` |
+| QA | `VERIFY:FAIL` | fix round, below |
+| QA | `VERIFY:BLOCKED <r>` | `$F done <n> blocked` + `note=<r>`; relay |
+| any | no line | `$F done <n> failed` + `note=no-verdict` |
+
+(`$F set <n> note=...` before `$F done`; `done` only takes the stage.)
+
+**Fix round** (round `r` just failed):
+
+1. Read the QA comment once:
+   `gh issue view <n> --json comments -q '[.comments[]|select(.body|startswith("## QA report"))]|last.body'`.
+2. **Decide whether another round is worth it.** Stop with
+   `$F set <n> note="spec-suspect: <criterion>"` and `$F done <n> blocked`
+   when any of these holds - a loop that will not converge only burns
+   rounds:
+   - `r` is 3 (cap reached: `note=qa-loop-exhausted`);
+   - the same criterion failed in the previous round with the same evidence
+     after a fix that claimed to address it;
+   - the implementer disputed a criterion with a reproduction that shows the
+     criterion contradicts the code or another criterion (a spec defect);
+   - the FAIL is in a criterion QA could only grade by improvising
+     (gate WARN: no `verify:`) and the two sides read it differently.
+3. Otherwise `$F set <n> stage=fix`. Interactive:
+   `SendMessage(to: <impl_agent>, ...)`; headless: fresh implementer Agent.
+   The message names every FAIL row verbatim with its evidence, says the
+   decisions already settled in the issue are not reopened, and asks for the
+   pushed sha. If the implementer asks for raw evidence QA has, relay the
+   question to QA (`SendMessage(to: <qa_agent>)`) once, then the answer back.
+4. On the implementer's reply with the sha: `$F set <n> stage=qa round=<r+1>`
+   and `SendMessage(to: <qa_agent>, "Round <r+1>. Fix pushed to the same
+   branch (<sha>), same WT. Re-verify every criterion you failed in round <r>,
+   plus any PASS that touches the same code path. End with your verdict
+   line.")` (headless: fresh QA Agent with the same arguments as round 1).
+   If the implementer instead ends with `PIPELINE:FAILED`/`SKIPPED`, treat it
+   as the table says.
+
+After every terminal state: mark the backlog line when the item came from
+one (`$F backlog <file> mark <line> <x|?|!> "<#n, pr-url or reason>"` -
+`x` ready, `?` skipped/blocked, `!` failed), then go back to step 3: a slot
+or a file just freed up.
+
+## 6. Restarting a stage from a previous session
+
+- `implement` with no PR yet: `gh pr list --head <branch> --state open` (or
+  search `"#<n>" in:body`). PR found -> treat as `PR:` and go to QA. None ->
+  spawn a fresh implementer in the same WT (`$WT_SH path <n>`); the prompt
+  adds "A previous run may have left commits in this worktree: continue from
+  them, do not start over."
+- `qa` -> fresh QA agent; the verify skill picks up the round count from the
+  issue comments.
+- `fix` -> fresh implementer; it reads the last QA report as mandatory scope.
+
+## 7. The board
+
+End every turn (interactive) or every wave (headless) with `$F ls` and, below
+it, one line per item that changed since the last board:
+`#<n> <stage> - <what happened / what it waits for>`. Items waiting on the
+user come first.
+
+## 8. Final report (nothing queued, nothing running)
+
+- **Ready to merge**: `#<n>` - PR URL - QA rounds - every `UNVERIFIED`
+  criterion (the user accepts those at merge, so they must see them) - the
+  literal next command `/flow:merge <pr-number>`.
+- **Needs you**: each skipped/blocked item with the reason and, for open
+  decisions, the questions themselves.
+- **Failed**: each with what is red and where the log is.
+- Specs that never became issues, with the reason.
+- Worktrees left behind (`$WT_SH ls`): ready items keep theirs until
+  `/flow:merge`; blocked ones stay for the rerun.
+
+`/flow:merge` closes the item in `flowctl` (`done`). Items you leave in
+`ready`/`blocked` are visible to the next `/flow:run` through `$F ls`.

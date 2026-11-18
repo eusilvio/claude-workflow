@@ -3,11 +3,14 @@
 
 flow:qa precisa terminar em VERIFY:PASS / VERIFY:FAIL / VERIFY:BLOCKED <motivo>.
 flow:implementer precisa terminar em PR: <url> / PIPELINE:SKIPPED <motivo> /
-PIPELINE:FAILED <motivo>. Sem a linha, o orquestrador descarta o round inteiro
+PIPELINE:FAILED <motivo>. flow:spec precisa terminar em ISSUE:<n> /
+PIPELINE:SKIPPED <motivo> / PIPELINE:FAILED <motivo>. Sem a linha, o orquestrador descarta o round inteiro
 como `no-verdict`. Este hook devolve o agente ao trabalho com a instrucao exata.
 
-Identifica o estagio pelo agent_type do hook; sem esse campo, pelo primeiro
-prompt do transcript (cita skills/verify ou skills/implement).
+Identifica o estagio pelo agent_type do hook; sem esse campo, pela linha de
+argumentos que o orquestrador escreve no primeiro prompt ("Arguments for the
+verify skill" / "implement skill" / "issue skill" / "feature skill"). Citar
+flow:qa no meio de um prompt qualquer nao transforma o agente em QA.
 """
 import json
 import os
@@ -17,10 +20,12 @@ import sys
 PATTERNS = {
     "flow:qa": re.compile(r"^VERIFY:(PASS|FAIL|BLOCKED\b.*)\s*$"),
     "flow:implementer": re.compile(r"^(PR:\s*\S+|PIPELINE:(SKIPPED|FAILED)\b.*)\s*$"),
+    "flow:spec": re.compile(r"^(ISSUE:\d+|PIPELINE:(SKIPPED|FAILED)\b.*)\s*$"),
 }
 HINTS = {
     "flow:qa": "VERIFY:PASS, VERIFY:FAIL ou VERIFY:BLOCKED <motivo>",
     "flow:implementer": "PR: <url>, PIPELINE:SKIPPED <motivo> ou PIPELINE:FAILED <motivo>",
+    "flow:spec": "ISSUE:<numero>, PIPELINE:SKIPPED <motivo> ou PIPELINE:FAILED <motivo>",
 }
 
 try:
@@ -66,14 +71,17 @@ stage = data.get("agent_type") or ""
 # Claude Code entrega o agente de plugin com namespace (flow:qa); o espelho do
 # Codex/agy entrega flow-qa (ou qa, versao antiga). Todos valem.
 stage = {"qa": "flow:qa", "flow-qa": "flow:qa",
-         "implementer": "flow:implementer", "flow-implementer": "flow:implementer"}.get(stage, stage)
+         "implementer": "flow:implementer", "flow-implementer": "flow:implementer",
+         "spec": "flow:spec", "flow-spec": "flow:spec"}.get(stage, stage)
 if stage not in PATTERNS:
     first_user = next((e for e in entries if e.get("type") == "user"), None)
     blob = "\n".join(texts(first_user)) if first_user else ""
-    if "skills/verify" in blob or "flow:qa" in blob:
+    if re.search(r"Arguments for the verify skill", blob):
         stage = "flow:qa"
-    elif "skills/implement" in blob or "flow:implementer" in blob:
+    elif re.search(r"Arguments for the implement skill", blob):
         stage = "flow:implementer"
+    elif re.search(r"Arguments for the (issue|feature) skill", blob):
+        stage = "flow:spec"
     else:
         sys.exit(0)
 

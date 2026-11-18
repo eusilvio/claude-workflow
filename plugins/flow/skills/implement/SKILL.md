@@ -1,8 +1,8 @@
 ---
 name: implement
 description: Read a GitHub issue and implement it - bug or feature. Runs lint/typecheck/tests scoped to the diff, opens the PR with Closes #N. With --agent, chains QA as a background subagent in its own worktree and loops on FAIL.
-argument-hint: <issue-number> [--auto] [--agent]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*)
+argument-hint: <issue-number> [--auto] [--agent] [--here]
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), AskUserQuestion
 model: sonnet
 ---
 
@@ -13,14 +13,24 @@ use it everywhere below. If the arguments contain `--auto`, you are in
 **AUTONOMOUS MODE**: no user is watching, you cannot ask questions. Autonomous
 mode changes steps 2 and 5 as described there; everything else is identical.
 
-If the arguments contain `--agent`, you are in **PIPELINE MODE**: `--agent`
-implies `--auto`, and step 8 chains QA as a subagent instead of handing it to
-the user. Follow the `agent-pipeline` skill for how to spawn a stage and read
-its verdict.
+If the arguments contain `--agent`, do NOT implement here. Invoke the `Skill`
+tool with skill `flow:run` and args `#N` (never read its file and follow it
+inline: this skill runs on Sonnet, and the orchestrator must run on the Opus
+its own frontmatter pins): the orchestrator gates the issue, spawns `flow:implementer` and
+`flow:qa` in the issue's worktree, runs the fix/QA loop and stops at "ready to
+merge". Everything below is the stage contract the implementer follows.
 
-If the prompt carries `WT=<path>`, that worktree is your working directory:
-every shell command runs there (`cd "$WT" && ...`), every Read/Edit/Write uses
-an absolute path under it, and the main checkout is never touched.
+**Where you work.** The main checkout never moves:
+- The prompt carries `WT=<path>` -> that worktree is your working directory.
+- Otherwise, unless the arguments contain `--here`, create it first:
+  `WT=$(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh add N [base])` (base only when it is
+  not the default branch, resolved as `pr-delivery` says) and
+  `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py init N stage=implement wt=$WT`.
+- `--here` (interactive only, the user asked for it): work in the current
+  checkout, on a new branch. Refuse if it has uncommitted changes.
+
+In a worktree, every shell command runs there (`cd "$WT" && ...`) and every
+Read/Edit/Write uses an absolute path under it.
 
 Resolve GitHub issue: #N
 
@@ -140,7 +150,9 @@ step 5.
 ## 5. Verify - run what a machine can decide, hand back what it cannot
 
 **Always run, both modes**, in ONE batch: lint, typecheck and tests scoped to
-the diff, exactly as the `scoped-checks` skill defines (changed-file set from
+the diff, exactly as the `scoped-checks` skill defines (test runs,
+migrations and seeds against a shared database go through
+`FLOW_ISSUE=N ${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py locked testdb -- <cmd>`) (changed-file set from
 git, `vitest related`, typecheck on affected packages, escalation triggers).
 Detect the targets via `repo-conventions` and the repo's own checks skill
 when it has one; a target that does not exist is not invented.
@@ -163,6 +175,9 @@ QA will run them anyway; finding it here costs one step instead of a round.
 **What you hand back:** anything whose verdict is a judgment call - does the
 UI feel right, is the flow sensible, does it look correct on a real screen.
 Tell the user:
+- Where the change lives: the worktree path, and that the dev server running
+  in the main checkout does NOT show it. To see it, run the repo's dev command
+  inside the worktree on the ports from `flowctl.py env N`.
 - The route/URL of the affected page.
 - The **absolute path** of each file changed.
 - The issue's success criteria as a checklist.
@@ -196,7 +211,7 @@ comment keeps the story; the note keeps the rule. Most PRs add zero notes.
 ## 7. Deliver
 
 Follow the `pr-delivery` skill: commit in the repo's style, create the branch
-(inside `WT` when given), open the PR with `Closes #N` against the resolved
+(inside the worktree; in the current checkout only with `--here`), open the PR with `Closes #N` against the resolved
 base. Do not close the issue by hand.
 
 The final response MUST contain the line `PR: <pr-url>` (the pr-delivery
@@ -208,28 +223,7 @@ The work is not done, it is ready to be graded. End by telling the user to
 run `/flow:verify N`. `/flow:merge` refuses to merge without a passing
 QA report, so skipping this step does not save a round.
 
-**In `--agent` mode, you run that handoff yourself**, as `agent-pipeline`
-describes: `Agent(subagent_type: "flow:qa", run_in_background: true)`, no
-`model` override, with the args for the `verify` skill (`N --auto`), the PR URL
-and the branch name. QA creates its own worktree for N and checks the branch
-out there; your checkout stays where it is.
-
-You do not grade your own work and you do not argue with the verdict. React
-to the last line of its report:
-
-- `VERIFY:PASS` - stop. Report: issue N, the PR URL, how many QA rounds, every
-  `UNVERIFIED` criterion, and the next command `/flow:merge <pr-number>`.
-  Do NOT merge, do NOT close the issue.
-- `VERIFY:FAIL` - QA round `r+1`. Go back to step 1 and re-read the issue: the
-  QA comment it just posted is mandatory scope. Implement, self-review
-  (step 4), run the checks (step 5), then commit and push to the SAME branch -
-  never open a second PR for issue N. Then continue the **same** QA agent with
-  `SendMessage(to: <qa-agent-id>, ...)` and the new sha. If a FAIL row is not
-  reproducible from the QA comment, `SendMessage` it for the raw evidence
-  before guessing. Cap at 3 rounds; on the third consecutive FAIL stop with
-  `VERIFY:BLOCKED qa-loop-exhausted` and hand it to the user.
-- `VERIFY:BLOCKED <reason>` or no verdict line - stop and relay the reason.
-  Do not respawn.
-
-The subagent's report is not visible to the user, so every verdict you relay
-must carry the evidence: the failing criteria, not just the word FAIL.
+In `--auto` (you are the `flow:implementer` stage) stop at the PR: the
+orchestrator owns QA and the fix loop. If it sends you QA findings in a later
+round, every FAIL row is mandatory scope; fix in the SAME worktree, branch and
+PR, rerun step 5 and reply with the pushed sha.

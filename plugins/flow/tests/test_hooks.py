@@ -1,0 +1,290 @@
+"""Testes dos hooks e do flowctl. Rodar: python3 -m unittest discover -s plugins/flow/tests"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HOOKS = os.path.join(ROOT, "hooks")
+FLOWCTL = os.path.join(ROOT, "scripts", "flowctl.py")
+
+
+def run_hook(name, payload, env=None):
+    p = subprocess.run([sys.executable, os.path.join(HOOKS, name)], input=json.dumps(payload),
+                       capture_output=True, text=True, env={**os.environ, **(env or {})})
+    return p
+
+
+def denied(payload):
+    out = run_hook("guard-bash.py", payload).stdout.strip()
+    return bool(out) and json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def write(path, text, mode="w"):
+    with open(path, mode, encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def git_repo(branch="feat/1-x"):
+    d = tempfile.mkdtemp()
+    sh = lambda *a: subprocess.run(["git", *a], cwd=d, check=True, capture_output=True)
+    sh("init", "-q", "-b", "main")
+    sh("config", "user.email", "t@t")
+    sh("config", "user.name", "t")
+    write(os.path.join(d, "a.txt"), "a\n")
+    sh("add", ".")
+    sh("commit", "-qm", "init")
+    if branch != "main":
+        sh("checkout", "-qb", branch)
+    return d
+
+
+class GuardBash(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.repo = git_repo()
+        cls.repo_main = git_repo("main")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.repo)
+        shutil.rmtree(cls.repo_main)
+
+    def sub(self, cmd, cwd=None):
+        return denied({"tool_input": {"command": cmd}, "agent_id": "x", "cwd": cwd or self.repo})
+
+    def main_(self, cmd, cwd=None):
+        return denied({"tool_input": {"command": cmd}, "cwd": cwd or self.repo})
+
+    def test_coauthor(self):
+        self.assertTrue(self.main_('git commit -m "x\n\nCo-Authored-By: Bot <b@b>"'))
+        self.assertTrue(self.main_("git -C /r commit -m 'x' --trailer 'Co-authored-by: a'"))
+        self.assertFalse(self.main_('git commit -m "fix: coautoria"'))
+
+    def test_branch_named_like_main_is_allowed(self):
+        self.assertFalse(self.sub("git push -u origin feat/1-main"))
+        self.assertFalse(self.sub("git push origin fix/12-remove-main"))
+        self.assertFalse(self.sub("git push origin feat/1-x:feat/1-x"))
+
+    def test_subagent_push_default(self):
+        self.assertTrue(self.sub("git push origin main"))
+        self.assertTrue(self.sub("git push origin HEAD:main"))
+        self.assertTrue(self.sub("git push origin feat/1-x:refs/heads/master"))
+        self.assertTrue(self.sub("cd /x && git push origin main"))
+        self.assertTrue(self.sub("git push", cwd=self.repo_main))
+        self.assertTrue(self.sub("git push origin HEAD", cwd=self.repo_main))
+        self.assertFalse(self.sub("git push", cwd=self.repo))
+
+    def test_main_session_push_default_allowed(self):
+        self.assertFalse(self.main_("git push origin main"))
+
+    def test_force_default_everywhere(self):
+        for c in ("git push -f origin main", "git push --force origin main",
+                  "git push --force-with-lease origin main", "git push -uf origin main",
+                  "git push origin +main", "git push origin +HEAD:main"):
+            self.assertTrue(self.main_(c), c)
+        self.assertFalse(self.main_("git push -f origin feat/1-x"))
+        self.assertFalse(self.main_("git push --follow-tags origin main"))
+
+    def test_subagent_merge(self):
+        self.assertTrue(self.sub("gh pr merge 12 --squash"))
+        self.assertTrue(self.sub("gh api -X PUT repos/o/r/pulls/12/merge"))
+        self.assertTrue(self.sub("gh api graphql -f query='mutation{mergePullRequest(input:{})}'"))
+        self.assertFalse(self.main_("gh pr merge 12 --squash"))
+        self.assertFalse(self.sub("gh pr view 12 --json state"))
+
+    def test_subagent_issue_close(self):
+        self.assertTrue(self.sub("gh issue close 5"))
+        self.assertTrue(self.sub("gh api -X PATCH repos/o/r/issues/5 -f state=closed"))
+        self.assertFalse(self.sub("gh issue comment 5 --body 'x'"))
+        self.assertFalse(self.main_("gh issue close 5"))
+
+    def test_garbage(self):
+        p = subprocess.run([sys.executable, os.path.join(HOOKS, "guard-bash.py")], input="nope",
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(p.stdout, "")
+
+
+class VerdictGuard(unittest.TestCase):
+    def transcript(self, first_user, last_assistant):
+        f = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
+        f.write(json.dumps({"type": "user", "message": {"content": first_user}}) + "\n")
+        f.write(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": last_assistant}]}}) + "\n")
+        f.close()
+        self.addCleanup(os.remove, f.name)
+        return f.name
+
+    def rc(self, agent_type, first, last):
+        return run_hook("verdict-guard.py", {"agent_type": agent_type,
+                                             "transcript_path": self.transcript(first, last)}).returncode
+
+    def test_qa(self):
+        self.assertEqual(self.rc("flow:qa", "x", "report\nVERIFY:PASS"), 0)
+        self.assertEqual(self.rc("flow:qa", "x", "VERIFY:BLOCKED no-criteria"), 0)
+        self.assertEqual(self.rc("flow:qa", "x", "VERIFY:PASS\nobrigado"), 2)
+
+    def test_implementer_and_spec(self):
+        self.assertEqual(self.rc("flow:implementer", "x", "PR: https://github.com/o/r/pull/3"), 0)
+        self.assertEqual(self.rc("flow:spec", "x", "ISSUE:42"), 0)
+        self.assertEqual(self.rc("flow:spec", "x", "abri a issue"), 2)
+
+    def test_fallback_detection(self):
+        self.assertEqual(self.rc("", "Arguments for the verify skill: `3 --auto`", "sem linha"), 2)
+        self.assertEqual(self.rc("general-purpose", "compare flow:qa com outro QA", "sem linha"), 0)
+
+    def test_stop_hook_active(self):
+        p = run_hook("verdict-guard.py", {"agent_type": "flow:qa", "stop_hook_active": True,
+                                          "transcript_path": self.transcript("x", "nada")})
+        self.assertEqual(p.returncode, 0)
+
+
+def find_biome():
+    for d in (os.environ.get("BIOME_BIN"), shutil.which("biome")):
+        if d and os.access(d, os.X_OK):
+            return d
+    return None
+
+
+@unittest.skipUnless(find_biome(), "biome nao encontrado (defina BIOME_BIN)")
+class BiomeOnEdit(unittest.TestCase):
+    def setUp(self):
+        self.d = git_repo("main")
+        os.makedirs(os.path.join(self.d, "node_modules", ".bin"))
+        os.symlink(find_biome(), os.path.join(self.d, "node_modules", ".bin", "biome"))
+        write(os.path.join(self.d, "biome.json"), '{"formatter":{"enabled":false}}')
+        self.f = os.path.join(self.d, "x.ts")
+        write(self.f, "debugger\nexport const a = 1\n")
+        subprocess.run(["git", "add", "x.ts", "biome.json"], cwd=self.d, check=True)
+        subprocess.run(["git", "commit", "-qm", "base"], cwd=self.d, check=True)
+        self.addCleanup(shutil.rmtree, self.d)
+
+    def hook(self):
+        return run_hook("biome-on-edit.py", {"tool_name": "Edit", "tool_input": {"file_path": self.f}})
+
+    def test_old_debt_is_silent(self):
+        write(self.f, "export const b = 2\n", "a")
+        self.assertEqual(self.hook().returncode, 0)
+
+    def test_new_error_reported(self):
+        write(self.f, "debugger\n", "a")
+        p = self.hook()
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("noDebugger", p.stderr)
+        self.assertIn(":3:", p.stderr)
+        self.assertNotIn(":1:", p.stderr)
+
+    def test_untracked_reports_all(self):
+        g = os.path.join(self.d, "y.ts")
+        write(g, "debugger\n")
+        p = run_hook("biome-on-edit.py", {"tool_name": "Write", "tool_input": {"file_path": g}})
+        self.assertEqual(p.returncode, 2)
+
+
+class FlowCtl(unittest.TestCase):
+    def setUp(self):
+        self.state = tempfile.mkdtemp()
+        self.repo = git_repo("main")
+        self.addCleanup(shutil.rmtree, self.state)
+        self.addCleanup(shutil.rmtree, self.repo)
+
+    def fc(self, *args, check=True):
+        p = subprocess.run([sys.executable, FLOWCTL, *args], capture_output=True, text=True, cwd=self.repo,
+                           env={**os.environ, "FLOW_STATE_DIR": self.state})
+        if check and p.returncode != 0:
+            self.fail(f"flowctl {args} -> {p.returncode}: {p.stderr}")
+        return p
+
+    def test_slots_are_distinct_and_released(self):
+        self.fc("init", "10")
+        self.fc("init", "11")
+        e10 = dict(l.split("=", 1) for l in self.fc("env", "10").stdout.split())
+        e11 = dict(l.split("=", 1) for l in self.fc("env", "11").stdout.split())
+        self.assertNotEqual(e10["FLOW_PORT_API"], e11["FLOW_PORT_API"])
+        self.assertNotEqual(e10["FLOW_TMP"], e11["FLOW_TMP"])
+        self.assertTrue(os.path.isdir(e10["FLOW_TMP"]))
+        self.fc("done", "10", "ready")
+        self.assertNotEqual(self.fc("env", "10", check=False).returncode, 0)
+        self.fc("init", "12")
+        e12 = dict(l.split("=", 1) for l in self.fc("env", "12").stdout.split())
+        self.assertEqual(e12["FLOW_PORT_API"], e10["FLOW_PORT_API"])
+        self.assertNotEqual(self.fc("done", "12", "qa", check=False).returncode, 0)
+
+    def test_set_get_ls(self):
+        self.fc("init", "7", "stage=implement")
+        self.fc("set", "7", "round=2", "pr=https://github.com/o/r/pull/9")
+        self.assertEqual(self.fc("get", "7", "round").stdout.strip(), "2")
+        self.assertIn("#7", self.fc("ls").stdout)
+
+    def test_overlap(self):
+        self.fc("init", "1", "stage=implement")
+        self.fc("init", "2", "stage=queued")
+        self.fc("files", "1", "apps/api/src/a.ts:12", "apps/api/src/b.ts")
+        self.fc("files", "2", "`apps/api/src/b.ts`", "apps/web/c.tsx")
+        p = self.fc("overlap", "2", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("#1", p.stdout)
+        self.assertEqual(self.fc("overlap", "1", check=False).returncode, 0)  # #2 so na fila
+
+    def test_locked_serializes(self):
+        marker = os.path.join(self.state, "m")
+        cmd = (f"import time\nwith open('{marker}','a') as f: f.write('s')\ntime.sleep(0.6)\n"
+               f"with open('{marker}','a') as f: f.write('e')")
+        env = {**os.environ, "FLOW_STATE_DIR": self.state}
+        procs = [subprocess.Popen([sys.executable, FLOWCTL, "locked", "testdb", "--", sys.executable, "-c", cmd],
+                                  cwd=self.repo, env=env, stderr=subprocess.DEVNULL) for _ in range(2)]
+        self.assertEqual([p.wait() for p in procs], [0, 0])
+        self.assertEqual(read(marker), "sese")
+
+    def test_locked_exit_code(self):
+        self.assertEqual(self.fc("locked", "x", "--", "false", check=False).returncode, 1)
+
+    def test_backlog(self):
+        b = os.path.join(self.repo, "backlog.md")
+        write(b, "# t\n- [ ] fix: a & b | c\n- [x] fix: feito\n- [ ] feat: novo\n")
+        pend = self.fc("backlog", b, "pending").stdout.strip().splitlines()
+        self.assertEqual(pend, ["2\tfix\ta & b | c", "4\tfeat\tnovo"])
+        self.fc("backlog", b, "mark", "2", "x", "#5, https://github.com/o/r/pull/6")
+        self.assertIn("- [x] fix: a & b | c (#5, https://github.com/o/r/pull/6)", read(b))
+        self.assertNotEqual(self.fc("backlog", b, "mark", "2", "x", "de novo", check=False).returncode, 0)
+
+
+class Gate(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        import flowctl
+        cls.gate = staticmethod(flowctl.gate_body)
+
+    def test_good(self):
+        body = ("## Success criteria\n- [ ] A1 salva\n  verify: `curl` -> 201\n"
+                "## Open decisions\n- Ordem? Recommended resolution: por data\n")
+        self.assertEqual(self.gate(body), ([], []))
+
+    def test_missing_criteria(self):
+        problems, _ = self.gate("## Problem\nx\n")
+        self.assertTrue(problems)
+
+    def test_unresolved_and_needs_user(self):
+        body = ("## Critérios de sucesso\n- [ ] A1 x\n  verify: `y` -> z\n"
+                "## Open decisions\n- NEEDS USER: onde redireciona?\n- Cor? Recommended resolution: verde\n")
+        problems, _ = self.gate(body)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("1 decisao", problems[0])
+
+    def test_criteria_without_verify_warns(self):
+        problems, warnings = self.gate("## Success criteria\n- [ ] A1 x\n- [ ] A2 y\n  verify: `z` -> ok\n")
+        self.assertEqual(problems, [])
+        self.assertIn("1 criterio", warnings[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,7 @@
 name: issue
 description: Investigate the codebase and open a well-specified issue for a change to existing code (bug or improvement). With --agent, chains implementation + QA as background subagents in a dedicated worktree.
 argument-hint: <short problem description> [--agent]
-allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*)
+allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Write, Skill
 ---
 
 Turn the description below into an issue an agent can resolve autonomously.
@@ -97,7 +97,7 @@ Do NOT ask about things the code answers (file location, pattern to mirror,
 naming) — that is your job in step 1.
 
 **No user available** (`AskUserQuestion` fails or is unavailable, e.g.
-headless `claude -p` from `pipeline.sh`): put each unanswered gap under
+headless `claude -p`, or the `flow:spec` subagent of `/flow:run`): put each unanswered gap under
 `## Open decisions` WITHOUT a `Recommended resolution:` line, prefixed
 `NEEDS USER:`. That makes `/flow:implement --auto` stop with
 `PIPELINE:SKIPPED open-decisions` instead of shipping a guess.
@@ -183,46 +183,20 @@ ISSUE:<number>
 
 ## 7. Chain the implementation (`--agent` only)
 
-You are the orchestrator of a flat two-agent loop. `agent-pipeline` owns the
-mechanics (worktree, background spawn, SendMessage rounds, verdict table);
-follow it to the letter. The shape:
+You wrote the spec; you do not drive the implementation by hand. Hand the
+issue to the orchestrator by invoking the `Skill` tool with skill `flow:run`
+and args `#<number>` (add `--headless` when `AskUserQuestion` is unavailable,
+e.g. under `claude -p`). Invoke it, do not read its file and follow it
+inline: the skill pins the orchestrator to Opus, reading the file would keep
+your current model. It gates the
+issue, creates the worktree, spawns `flow:implementer` and `flow:qa` as
+background subagents, runs the fix/QA loop and stops at "ready to merge".
 
-1. `WT=$(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh add <number> [base])` — base only when
-   CLAUDE.md names one other than the repo default.
-2. `Agent(subagent_type: "flow:implementer", run_in_background: true)` with
-   `<number> --auto`, `WT=<path>` and the base branch. No `model` override.
-   Its notification ends with `PR: <url>`.
-3. `Agent(subagent_type: "flow:qa", run_in_background: true)` with
-   `<number> --auto`, `WT=<path>`, the PR URL and branch. Ends with a verdict.
-4. On `VERIFY:FAIL`: `SendMessage(to: <implementer-agent-id>, ...)` with the QA
-   comment as mandatory scope, then `SendMessage(to: <qa-agent-id>, ...)` for
-   round `r+1`. Cap at 3 rounds.
+Do NOT implement the issue yourself, even through the orchestrator's steps:
+the head that invented a wrong assumption implements around it instead of
+tripping on it, which is the whole reason the stages are separate.
 
-Pass `--auto`, never `--agent`, to the implementer: `--agent` would make it
-spawn its own QA one level deeper.
-
-Do NOT implement the issue yourself. You wrote the spec — the same head that
-invented a wrong assumption will implement around it instead of tripping on
-it, which is the whole reason the stages are separate.
-
-Every `SendMessage` on FAIL names the failing criterion verbatim and states
-that decisions already settled in the issue are not reopened. Without that,
-round 2 re-litigates the spec instead of fixing the defect, and the 3-round
-cap burns on argument.
-
-React to the last verdict line:
-
-- `VERIFY:PASS` — report the issue number, the PR URL, the worktree path, the
-  QA round count, every `UNVERIFIED` criterion, and the next command
-  `/flow:merge <pr-number>`. The chain never merges.
-- `PIPELINE:SKIPPED open-decisions` — your issue left a decision unresolved.
-  Relay the items with the agent's recommendations so the user can answer and
-  rerun `/flow:implement <number>` interactively. `NEEDS USER:` items from step
-  1.5 are expected here; for any other item, note that step 4 should have
-  caught it.
-- `PIPELINE:SKIPPED spec-mismatch` — the issue does not match the code. Relay
-  the mismatch verbatim; it is a defect in step 3, not in the implementation.
-- Any other `PIPELINE:FAILED` / `VERIFY:BLOCKED` — stop and relay the reason.
-
-In every case the final line of YOUR response stays `ISSUE:<number>`, so a
-wrapping script still parses it — put the chain report above that line.
+Relay what the orchestrator reports (board, verdicts with evidence, the next
+command `/flow:merge <pr-number>`). The final line of YOUR response stays
+`ISSUE:<number>`, so a wrapping script still parses it - put the chain report
+above that line.

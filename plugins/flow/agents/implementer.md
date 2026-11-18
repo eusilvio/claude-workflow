@@ -44,7 +44,11 @@ the plugin root is `${CLAUDE_PLUGIN_ROOT}`. The skills it cites
 ## Checks
 
 Step 5 of the contract defers to the `scoped-checks` skill (and to the
-repo's own checks skill in `.claude/skills/`, when it has one). Say the scope
+repo's own checks skill in `.claude/skills/`, when it has one). Test runs,
+migrations and seeds that touch a shared database run through the lock:
+`FLOW_ISSUE=<N> ${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py locked testdb -- <cmd>`
+(other issues may be running their checks at the same time). Scratch files go
+to the `FLOW_TMP` from `flowctl.py env <N>`, never a fixed `/tmp/<name>`. Say the scope
 you ran. Never write "suite green" when only the subset ran. When a red run
 prints more than ~200 lines, hand the log file to `flow:log-reader` instead
 of reading it whole.

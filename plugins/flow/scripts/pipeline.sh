@@ -1,141 +1,108 @@
 #!/usr/bin/env bash
-# pipeline.sh - consome um backlog e roda issue -> PR -> QA sem intervencao,
-# varios itens em paralelo, cada um numa sessao headless propria.
+# pipeline.sh - backlog headless: entrega o backlog ao orquestrador /flow:run
+# numa sessao `claude -p`, sem ninguem olhando.
 #
-# Cada item vira `claude -p "/flow:issue <desc> --agent"` (ou /flow:feature).
-# O --agent ja faz tudo: abre a issue, cria o worktree da issue, implementa,
-# roda o QA e fecha o loop de correcao. O checkout principal nao muda de branch,
-# entao rodar N itens ao mesmo tempo e seguro.
+# Uma sessao so, um orquestrador so: ele escreve as specs (flow:spec), aplica
+# o gate, agenda implementacao + QA em paralelo sem sobreposicao de arquivo,
+# aloca porta/tmp por issue, enfileira o banco de teste compartilhado, roda o
+# loop de correcao e marca cada linha do backlog. Em modo --headless ele roda
+# os estagios em ondas em primeiro plano, entao a sessao -p so termina quando
+# tudo terminou.
 #
 # Uso:   pipeline.sh [arquivo-backlog]          (default: ./backlog.md)
 #        pipeline.sh "fix: <descricao>" ...      (itens direto, sem arquivo)
-#        rodar na raiz do repositorio git alvo.
+#        rodar dentro do repositorio git alvo (checkout principal ou worktree).
 #
-# Env:   PIPELINE_JOBS=3      paralelismo (default 3)
+# Env:   PIPELINE_JOBS=3      itens em implementacao/QA ao mesmo tempo (default 3)
 #        PIPELINE_YOLO=1      usa --dangerously-skip-permissions em vez da allowlist
 #        CLAUDE_BIN=claude    binario
 #
 # Formato do backlog (uma linha por item pendente):
-#   - [ ] fix: <descricao do problema>    -> /flow:issue  --agent
-#   - [ ] feat: <descricao da feature>    -> /flow:feature --agent
+#   - [ ] fix: <descricao do problema>    -> spec com a skill issue
+#   - [ ] feat: <descricao da feature>    -> spec com a skill feature
 #
-# Marcacoes que o script aplica na propria linha:
-#   - [x] concluido: QA PASS (#N + link do PR)     -> /flow:merge <pr>
-#   - [?] pulado: decisao aberta / spec-mismatch / QA bloqueado (ver log)
-#   - [!] falhou: sem issue, sem PR ou check vermelho (ver log)
+# Marcacoes que o orquestrador aplica na propria linha:
+#   - [x] pronto: QA PASS (#N + link do PR)    -> /flow:merge <pr>
+#   - [?] precisa de voce: decisao aberta / spec / QA bloqueado
+#   - [!] falhou: check vermelho, sem veredito
 #
 # O merge fica de fora de proposito: e a unica acao irreversivel e e sua.
 
 set -uo pipefail
 
-LOGDIR=".pipeline-logs"
-WT_SH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/wt.sh"
-CODEMAP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/codemap.py"
-BRAIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/brain.py"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+WT_SH="$HERE/wt.sh"
+CODEMAP="$HERE/codemap.py"
+BRAIN="$HERE/brain.py"
+FLOWCTL="$HERE/flowctl.py"
 CLAUDE="${CLAUDE_BIN:-claude}"
 JOBS="${PIPELINE_JOBS:-3}"
 
-ALLOWED_TOOLS="Agent,SendMessage,Skill,Read,Edit,Write,Grep,Glob,Bash(gh:*),Bash(git:*),Bash(pnpm:*),Bash(npx:*),Bash(npm:*),Bash(make:*),Bash(docker:*),Bash(tsx:*),Bash(curl:*),Bash(cd:*),Bash(ls:*),Bash(cat:*),Bash(grep:*),Bash(yarn:*),Bash(bun:*),Bash($WT_SH:*),Bash($CODEMAP:*),Bash($BRAIN:*)"
-
 die() { echo "erro: $*" >&2; exit 1; }
 
-[ -d .git ] || die "rode na raiz de um repositorio git"
+TOP=$(git rev-parse --show-toplevel 2>/dev/null) || die "rode dentro de um repositorio git"
+cd "$TOP" || die "nao consegui entrar em $TOP"
+GITDIR=$(git rev-parse --git-common-dir)
 command -v "$CLAUDE" >/dev/null || die "claude CLI nao encontrado (defina CLAUDE_BIN se necessario)"
+command -v jq >/dev/null || die "jq nao encontrado"
+[[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || die "PIPELINE_JOBS invalido: $JOBS"
+
+LOGDIR="$("$FLOWCTL" dir)/logs"
+mkdir -p "$LOGDIR"
 
 if [[ "${1:-}" =~ ^(fix|feat): ]]; then
-  BACKLOG=$(mktemp "${TMPDIR:-/tmp}/pipeline-backlog.XXXXXX")
-  trap 'rm -f "$BACKLOG"' EXIT
+  BACKLOG="$("$FLOWCTL" dir)/backlog-$(date +%Y%m%d-%H%M%S).md"
   for item in "$@"; do
-    [[ "$item" =~ ^(fix|feat): ]] || die "item invalido '$item' (prefixe com fix: ou feat:)"
-    echo "- [ ] $item" >> "$BACKLOG"
+    [[ "$item" =~ ^(fix|feat):\ .+ ]] || die "item invalido '$item' (prefixe com 'fix: ' ou 'feat: ')"
+    printf -- '- [ ] %s\n' "$item" >> "$BACKLOG"
   done
-  DIRECT_MODE=1
 else
   BACKLOG="${1:-backlog.md}"
-  DIRECT_MODE=0
-fi
-
-if [ "$DIRECT_MODE" = 0 ] && [ ! -f "$BACKLOG" ]; then
-  cat > "$BACKLOG" <<'EOF'
-# Backlog do pipeline - uma linha por item, o prefixo decide o comando:
-#   - [ ] fix: <descricao>   -> /flow:issue --agent
-#   - [ ] feat: <descricao>  -> /flow:feature --agent
+  if [ ! -f "$BACKLOG" ]; then
+    cat > "$BACKLOG" <<'EOF'
+# Backlog do pipeline - uma linha por item, o prefixo decide a spec:
+#   - [ ] fix: <descricao>   -> skill issue
+#   - [ ] feat: <descricao>  -> skill feature
 EOF
-  echo "criei $BACKLOG - preencha e rode de novo."
-  exit 0
+    grep -qxF "/$BACKLOG" "$GITDIR/info/exclude" 2>/dev/null || echo "/$BACKLOG" >> "$GITDIR/info/exclude"
+    echo "criei $BACKLOG (fora do git so nesta maquina) - preencha e rode de novo."
+    exit 0
+  fi
 fi
+BACKLOG=$(cd "$(dirname "$BACKLOG")" && pwd)/$(basename "$BACKLOG")
 
-# backlog e logs sao pessoais - fora do git so nesta maquina
-EXCLUDES=("$LOGDIR/")
-[ "$DIRECT_MODE" = 0 ] && EXCLUDES+=("$BACKLOG")
-for entry in "${EXCLUDES[@]}"; do
-  grep -qxF "$entry" .git/info/exclude 2>/dev/null || echo "$entry" >> .git/info/exclude
-done
+PENDING=$("$FLOWCTL" backlog "$BACKLOG" pending | wc -l)
+[ "$PENDING" -gt 0 ] || { echo "nenhum item pendente em $BACKLOG."; exit 0; }
 
-mapfile -t PENDING < <(grep -nE '^- \[ \] (fix|feat): ' "$BACKLOG")
-[ ${#PENDING[@]} -gt 0 ] || { echo "nenhum item pendente em $BACKLOG."; exit 0; }
+LOG="$LOGDIR/run-$(date +%Y%m%d-%H%M%S).log"
+echo "$PENDING item(ns), ate $JOBS em paralelo. Log: $LOG"
+echo "Quadro ao vivo, de outro terminal: $FLOWCTL ls"
 
-mkdir -p "$LOGDIR"
-echo "${#PENDING[@]} item(ns), ate $JOBS em paralelo. Logs em $LOGDIR/ (tail -f $LOGDIR/<arquivo>)"
+ALLOWED_TOOLS="Agent,SendMessage,Skill,Read,Edit,Write,Grep,Glob,\
+Bash(gh:*),Bash(git:*),Bash(pnpm:*),Bash(npx:*),Bash(npm:*),Bash(yarn:*),Bash(bun:*),Bash(make:*),\
+Bash(docker:*),Bash(tsx:*),Bash(node:*),Bash(python3:*),Bash(curl:*),Bash(jq:*),\
+Bash(cd:*),Bash(ls:*),Bash(cat:*),Bash(head:*),Bash(tail:*),Bash(sed:*),Bash(grep:*),Bash(rg:*),\
+Bash(wc:*),Bash(sort:*),Bash(awk:*),Bash(find:*),Bash(mkdir:*),Bash(mktemp:*),Bash(echo:*),\
+Bash(printf:*),Bash(test:*),Bash(kill:*),Bash(sleep:*),\
+Bash($WT_SH:*),Bash($CODEMAP:*),Bash($BRAIN:*),Bash($FLOWCTL:*),\
+Bash(FLOW_ISSUE=*)"
 
 PERM_ARGS=(--permission-mode acceptEdits --allowedTools "$ALLOWED_TOOLS")
 [ "${PIPELINE_YOLO:-0}" = 1 ] && PERM_ARGS=(--dangerously-skip-permissions)
 
-# run_item <linha> <texto>  - roda um item; escreve resultado em $LOGDIR/<ts>-L<ln>.result
-run_item() {
-  local ln=$1 line=$2 kind desc cmd ts log out issue pr verdict status
-  kind=$(sed -E 's/^- \[ \] (fix|feat):.*/\1/' <<<"$line")
-  desc=$(sed -E 's/^- \[ \] (fix|feat): //' <<<"$line")
-  cmd=$([ "$kind" = feat ] && echo flow:feature || echo flow:issue)
-  ts=$(date +%Y%m%d-%H%M%S)
-  log="$LOGDIR/$ts-L$ln.log"
-
-  echo "  -> L$ln [$kind] $desc  (log: $log)"
-  out=$("$CLAUDE" -p "/$cmd $desc --agent" "${PERM_ARGS[@]}" --output-format json 2>"$log.stderr" \
-        | jq -r '.result // empty' 2>/dev/null | tee "$log")
-
-  issue=$(grep -oE '^ISSUE:[0-9]+' <<<"$out" | tail -1 | cut -d: -f2)
-  [ -n "$issue" ] || issue=$(grep -oE 'issues/[0-9]+' <<<"$out" | tail -1 | grep -oE '[0-9]+' || true)
-  pr=$(grep -oE 'https://github.com/[^ )>]+/pull/[0-9]+' <<<"$out" | tail -1 || true)
-  verdict=$(grep -oE 'VERIFY:(PASS|FAIL|BLOCKED[^ ]*)|PIPELINE:(SKIPPED|FAILED)[^ ]*' <<<"$out" | tail -1 || true)
-
-  if [ -z "$issue" ]; then
-    status='!'; note="(sem issue, ver $log)"
-  elif [ "$verdict" = "VERIFY:PASS" ] && [ -n "$pr" ]; then
-    status='x'; note="(#$issue, $pr)"
-  elif [[ "$verdict" =~ ^(PIPELINE:SKIPPED|VERIFY:BLOCKED) ]]; then
-    status='?'; note="(#$issue, $verdict${pr:+, $pr}, ver $log)"
-  else
-    status='!'; note="(#$issue, ${verdict:-sem veredito}${pr:+, $pr}, ver $log)"
-  fi
-  printf '%s\t%s\t%s\n' "$ln" "$status" "$note" > "$log.result"
-}
-# paralelismo: ate $JOBS itens ao mesmo tempo (bash >= 4.3 pelo wait -n)
-running=0
-for entry in "${PENDING[@]}"; do
-  ln="${entry%%:*}"; line="${entry#*:}"
-  run_item "$ln" "$line" &
-  running=$((running + 1))
-  if [ "$running" -ge "$JOBS" ]; then wait -n; running=$((running - 1)); fi
-done
-wait
-
-# aplicar marcacoes no backlog (depois de tudo, para nao mexer em linhas em uso)
-DONE=() SKIPPED=() FAILED=()
-for r in "$LOGDIR"/*.result; do
-  [ -f "$r" ] || continue
-  IFS=$'\t' read -r ln st note < "$r"
-  sed -i "${ln}s/^- \[ \]/- [${st}]/" "$BACKLOG"
-  sed -i "${ln}s|\$| ${note}|" "$BACKLOG"
-  case "$st" in x) DONE+=("$note");; '?') SKIPPED+=("$note");; *) FAILED+=("$note");; esac
-  rm -f "$r"
-done
+"$CLAUDE" -p "/flow:run --headless --jobs $JOBS --backlog $BACKLOG" "${PERM_ARGS[@]}" \
+  --output-format json 2>"$LOG.stderr" | jq -r '.result // empty' > "$LOG"
+rc=${PIPESTATUS[0]}
 
 echo
-echo "================ resumo ================"
-echo "prontos p/ merge: ${#DONE[@]}  pendentes de decisao: ${#SKIPPED[@]}  falhas: ${#FAILED[@]}"
-[ ${#DONE[@]} -gt 0 ]    && printf '  QA PASS: %s\n' "${DONE[@]}"
-[ ${#SKIPPED[@]} -gt 0 ] && printf '  pulado:  %s\n' "${SKIPPED[@]}"
-[ ${#FAILED[@]} -gt 0 ]  && printf '  falhou:  %s\n' "${FAILED[@]}"
+echo "================ quadro ================"
+"$FLOWCTL" ls
 echo
-echo "proximo passo: /flow:merge <n do PR> para cada QA PASS. Worktrees em ../$(basename "$PWD")-wt/ ($WT_SH ls)."
+echo "backlog: $BACKLOG"
+grep -E '^- \[[x?!]\] ' "$BACKLOG" | tail -n "$PENDING" || true
+LEFT=$("$FLOWCTL" backlog "$BACKLOG" pending | wc -l)
+[ "$LEFT" -gt 0 ] && echo "atencao: $LEFT item(ns) ainda sem marca - ver $LOG"
+[ "$rc" -ne 0 ] && echo "claude saiu com codigo $rc - ver $LOG.stderr"
+echo
+echo "proximo passo: /flow:merge <n do PR> para cada [x]. Relatorio do orquestrador em $LOG."
+exit "$rc"

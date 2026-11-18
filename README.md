@@ -119,6 +119,7 @@ claude plugin list                                              # deve mostrar f
 
 # antes de cada push
 claude plugin validate ~/Documentos/Projetos/claude-workflow/plugins/flow
+python3 -m unittest discover -s ~/Documentos/Projetos/claude-workflow/plugins/flow/tests
 ```
 
 Depois de editar, basta `/reload-plugins`. Os nomes continuam os mesmos (`/flow:*`, `flow:qa`...).
@@ -131,8 +132,10 @@ Depois de editar, basta `/reload-plugins`. Os nomes continuam os mesmos (`/flow:
 
 ```mermaid
 flowchart LR
-    U(["você descreve"]) --> I["/flow:issue<br/>/flow:feature"]
-    I -->|"ISSUE:N"| W[["worktree<br/>../repo-wt/N"]]
+    U(["você descreve"]) --> I["/flow:issue<br/>/flow:feature<br/>flow:spec"]
+    I -->|"ISSUE:N"| O{"/flow:run<br/>gate + agenda"}
+    O -->|"NEEDS USER"| U
+    O --> W[["worktree, portas, tmp<br/>../repo-wt/N"]]
     W --> M["flow:implementer<br/>(sonnet)"]
     M -->|"PR: url"| Q["flow:qa<br/>(opus)"]
     Q -->|"VERIFY:FAIL<br/>mesmo PR, mesmo agente"| M
@@ -145,12 +148,28 @@ flowchart LR
     class X stop
 ```
 
-Com `--agent`, um comando roda a cadeia inteira em **background**. Sua sessão fica livre, e você pode disparar várias issues em paralelo, porque cada uma tem o próprio worktree:
+### O orquestrador: `/flow:run`
+
+Um único orquestrador comanda os agentes. Ele não escreve spec, código nem relatório de QA: decide **o que roda agora, o que espera e por quê**, lê a linha final de cada estágio e decide o próximo passo.
 
 ```text
-/flow:issue "orçamento não aplica desconto quando o cliente é filial" --agent
-/flow:feature "exportar lista de O.S. em CSV com os filtros atuais" --agent
-/flow:implement 231 --agent          # issue já existe: implementa aqui e encadeia o QA
+/flow:run 231 240 "fix: orçamento não aplica desconto quando o cliente é filial" "feat: exportar O.S. em CSV"
+/flow:run --backlog backlog.md --jobs 3
+```
+
+- **Spec:** cada descrição vira issue por um `flow:spec` próprio, em paralelo.
+- **Gate:** antes de gastar uma implementação, `flowctl.py gate` confere se há critérios, se toda decisão em aberto tem resolução e se nada é `NEEDS USER`. No modo interativo ele te pergunta e grava a resposta na issue.
+- **Agenda:** até `--jobs` issues em paralelo, nunca duas que citam o mesmo arquivo (dariam dois PRs em conflito).
+- **Isolamento:** worktree, portas e diretório temporário próprios por issue; banco de teste compartilhado entra numa fila (`flowctl.py locked testdb`).
+- **Loop:** FAIL volta ao mesmo implementer por `SendMessage` e o mesmo QA re-verifica. Para no 3º FAIL ou antes, quando o mesmo critério reprova duas vezes com a mesma evidência (sinal de spec, não de código).
+- **Quadro:** `flowctl.py ls` a qualquer momento, de qualquer terminal. O estado fica em `.git/flow/` e sobrevive a reinício de sessão: o próximo `/flow:run` retoma.
+
+Atalhos que caem no orquestrador:
+
+```text
+/flow:issue "..." --agent       # abre a issue e entrega para o /flow:run
+/flow:feature "..." --agent
+/flow:implement 231 --agent     # issue já existe
 ```
 
 Os estágios conversam por `SendMessage`: no round 2, o implementer ainda tem o código na cabeça e o QA ainda tem a evidência do FAIL. Ninguém recomeça do zero, e por isso um round de correção custa uma fração do primeiro.
@@ -163,11 +182,12 @@ Os estágios conversam por `SendMessage`: no round 2, o implementer ainda tem o 
 |:-:|---|---|---|
 | 📝 | `/flow:issue <descrição>` | Investiga o código e abre issue de correção ou melhoria: mapa `path:linha`, contratos entre camadas, decisões em aberto, critérios com `verify:` | `ISSUE:<n>` |
 | ✨ | `/flow:feature <descrição>` | Para o que ainda não existe: onde vai morar, qual padrão espelhar, o que é MVP e o que fica de fora | `ISSUE:<n>` |
-| 🔨 | `/flow:implement <n>` | Gate de decisões em aberto, implementação, self-review, checks escopados ao diff e PR com `Closes #n` | `PR: <url>` |
+| 🔨 | `/flow:implement <n> [--here]` | Gate de decisões em aberto, implementação no worktree da issue (`--here`: no checkout atual), self-review, checks escopados ao diff e PR com `Closes #n` | `PR: <url>` |
 | 🔍 | `/flow:verify <n>` | QA por comportamento: roda os `verify:`, testa os caminhos de falha, posta o `## QA report` na issue | `VERIFY:*` |
 | 🚢 | `/flow:merge <pr>` | Gates de CI, QA e diff, squash merge, apaga branch e worktree, fecha as issues | relatório |
 | 🏷️ | `/flow:release <pr>` | Merge commit da branch de integração na default, preservando as duas | relatório |
-| 🧠 | `/flow:learn <fato \| --from N \| --check>` | Grava conhecimento durável no [cérebro do repo](#brain): regra dita na conversa, destilação de uma issue fechada ou revisão de notas velhas | notas no working tree |
+| 🎛️ | `/flow:run <#n \| "fix: ..." \| "feat: ..."> [--backlog f] [--jobs K]` | Orquestra várias issues: spec, gate, agenda sem conflito de arquivo, implement + QA em paralelo, loop de correção, quadro | itens prontos para merge |
+| 🧠 | `/flow:learn <fato \| --from N \| --check \| --playbook>` | Grava conhecimento durável no [cérebro do repo](#brain): regra dita na conversa, destilação de uma issue fechada, revisão de notas velhas ou promoção das armadilhas de QA pendentes | notas no working tree |
 
 `/flow:merge` e `/flow:release` têm `disable-model-invocation`: **só rodam quando você digita**. Nenhum agente, skill ou script consegue chamá-los.
 
@@ -243,7 +263,7 @@ Orçamentos com desconto saem com o desconto em dobro no total.
 
 **Verdict: FAIL** (3 de 4 PASS, 1 FAIL, 0 UNVERIFIED)
 
-Exercitado por HTTP contra a API real (`http://127.0.0.1:3901/v1`, banco `app_test`),
+Exercitado por HTTP contra a API real (`http://127.0.0.1:3911/v1`, banco `app_test`),
 com conferência das linhas no Postgres depois de cada escrita.
 
 | Critério | Resultado | Evidência |
@@ -269,7 +289,7 @@ com conferência das linhas no Postgres depois de cada escrita.
 
 ## 🧪 O QA aprende com o projeto
 
-Todo projeto tem um jeito próprio de enganar quem testa: o mock que ignora o `where`, o seed que não tem filial, o 201 sem linha gravada, a lista vazia que vira 500. O `flow:qa` guarda isso no `docs/memory/qa-playbook.md` do repo, numa seção de **armadilhas de teste**. Cada armadilha é uma sonda pronta, com o gatilho que diz quando aplicá-la:
+Todo projeto tem um jeito próprio de enganar quem testa: o mock que ignora o `where`, o seed que não tem filial, o 201 sem linha gravada, a lista vazia que vira 500. O `flow:qa` guarda isso no `docs/brain/qa-playbook.md` do repo, numa seção de **armadilhas de teste**. Cada armadilha é uma sonda pronta, com o gatilho que diz quando aplicá-la:
 
 ```markdown
 ### T7 · Lista vazia em cálculo agregado
@@ -307,7 +327,7 @@ flowchart LR
   - o limite é de 30 armadilhas;
   - quando uma armadilha é vista 3 vezes, o QA sugere transformá-la em algo automático (teste, lint, regra no `CLAUDE.md`), porque memória serve para o que ainda não dá para automatizar.
 
-O playbook é commitado no próprio PR, então o aprendizado chega na branch principal junto com o código que o gerou.
+O QA **não** commita o playbook no PR: com várias issues em QA ao mesmo tempo, cada PR acrescentando linhas no mesmo arquivo daria conflito entre todos eles. A armadilha nova vai para `.git/flow/playbook/<N>.md`, que todo worktree e todo QA seguinte já enxergam na hora, e o `/flow:learn --playbook` promove as pendentes para o `qa-playbook.md` quando você quiser (o `/flow:merge` avisa quando há alguma).
 
 <br>
 
@@ -408,6 +428,8 @@ Cada peça roda no modelo que o trabalho dela pede: edição e julgamento ficam 
 | Peça | Modelo | Por quê |
 |---|---|---|
 | Sua sessão (`/flow:issue`, `/flow:feature`) | **Opus 5.5 · medium** *(recomendado)* | investigação e decisões |
+| `/flow:run` (orquestrador) | **Opus**, fixo no frontmatter | decide o que roda, quando parar o loop e o que volta para você; vale também quando chega por `--agent` de um comando em Sonnet |
+| `flow:spec` | **Opus** | spec escrita sem ninguém para perguntar: lacuna vira `NEEDS USER`, não chute |
 | `/flow:implement` e `flow:implementer` | **Sonnet** | a issue é uma spec fechada, e trabalho guiado por spec é a faixa do Sonnet; mesmo modelo no modo interativo e no `--agent` |
 | `flow:qa` | **Opus** | julgamento cético; rebaixar o QA é como um FAIL vira PASS |
 | `flow:explorer` | **Haiku** | varreduras de "onde está / quem consome", só leitura |
@@ -446,9 +468,9 @@ São regras determinísticas, aplicadas em hooks e não no prompt. Instalou o pl
 
 | | Hook | Bloqueia |
 |:-:|---|---|
-| 🚫 | `guard-bash` | commit com `Co-Authored-By` · `gh pr merge` ou push na default **dentro de subagente** · force-push na default em qualquer contexto |
-| 🧹 | `biome-on-edit` | erro de lint no arquivo que acabou de ser editado, devolvido no mesmo turno (só em repo com `biome.json`) |
-| 🧾 | `verdict-guard` | `flow:qa` ou `flow:implementer` terminando sem a linha de veredito |
+| 🚫 | `guard-bash` | commit com `Co-Authored-By` · **dentro de subagente**: merge de PR (`gh pr merge`, `gh api .../merge`, `mergePullRequest`), push na default (inclusive `git push` sem refspec estando na default) e fechar issue · force-push na default em qualquer contexto (`-f`, `--force*`, `-uf`, refspec `+main`) |
+| 🧹 | `biome-on-edit` | erro de lint **nas linhas que você mudou** no arquivo que acabou de ser editado, devolvido no mesmo turno (só em repo com `biome.json`; dívida antiga em linha intocada não volta a cada Edit) |
+| 🧾 | `verdict-guard` | `flow:spec`, `flow:implementer` ou `flow:qa` terminando sem a linha de veredito |
 | 🤖 | `model-announce` | não bloqueia: antes de cada agente, skill ou `/comando`, mostra o modelo que vai rodar e de onde veio a escolha |
 
 ```text
@@ -458,13 +480,15 @@ São regras determinísticas, aplicadas em hooks e não no prompt. Instalou o pl
 🤖 comando /flow:merge → sonnet  (frontmatter da skill)
 ```
 
-O hook segue a mesma precedência do Claude Code (`CLAUDE_CODE_SUBAGENT_MODEL` forçado, `model` da chamada, definição do agente, `CLAUDE_CODE_SUBAGENT_MODEL`, sessão) e funciona para agentes e skills de qualquer plugin, não só do flow.
+Os hooks têm testes: `python3 -m unittest discover -s plugins/flow/tests` (o do biome roda com `BIOME_BIN=<binário nativo>`).
+
+O hook de modelo segue a mesma precedência do Claude Code (`CLAUDE_CODE_SUBAGENT_MODEL` forçado, `model` da chamada, definição do agente, `CLAUDE_CODE_SUBAGENT_MODEL`, sessão) e funciona para agentes e skills de qualquer plugin, não só do flow.
 
 **O que a automação nunca faz:**
 - Merge, push na default, fechar issue. A cadeia para em `VERIFY:PASS`.
 - Rodar a suíte inteira por reflexo. Os checks são escopados ao diff, e o relatório diz o que rodou **e o que não rodou**: "todos os testes passaram" depois de um subconjunto é falso verde.
 - Avaliar lendo o código. O QA só abre o diff depois de observar o comportamento, e só para apontar `path:linha` de um defeito que já constatou.
-- Mexer no seu checkout. Tudo acontece em `../<repo>-wt/<N>`.
+- Mexer no seu checkout. Tudo acontece em `../<repo>-wt/<N>` (o `/flow:merge` só atualiza a branch base, sem tirar você da branch em que está).
 
 <br>
 
@@ -475,7 +499,7 @@ O hook segue a mesma precedência do Claude Code (`CLAUDE_CODE_SUBAGENT_MODEL` f
 | **`CLAUDE.md` com os comandos** de lint, typecheck e teste | os estágios rodam exatamente esses |
 | **File Map** em `docs/` *(opcional, recomendado)* | linhas `` | `caminho` | função | ``; o codemap junta com os símbolos e o `check` mantém em dia |
 | **Regra de base do PR** *(se não for a default)* | ex.: "PRs vão para `development`" |
-| `docs/brain/` *(opcional, recomendado)* | o [cérebro](#brain): `brain.py init` cria; o `qa-playbook.md` o QA cria sozinho no primeiro round |
+| `docs/brain/` *(opcional, recomendado)* | o [cérebro](#brain): `brain.py init` cria; o `qa-playbook.md` nasce no primeiro `/flow:learn --playbook` |
 | Skill de checks própria em `.claude/skills/` *(opcional)* | vale mais que os comandos genéricos |
 
 <br>
@@ -496,7 +520,7 @@ Toda etapa termina com uma linha sozinha, que o orquestrador ou o script lê. Pr
 | `VERIFY:PASS` | QA verde | `/flow:merge <pr>` |
 | `VERIFY:FAIL` | QA vermelho | round de correção no mesmo PR |
 | `VERIFY:BLOCKED <motivo>` | QA não conseguiu avaliar, ou 3 rounds sem convergir | você decide |
-| `PIPELINE:SKIPPED open-decisions` | issue tem decisão sem `Recommended resolution` | responder e rodar `/flow:implement N` |
+| `PIPELINE:SKIPPED open-decisions` | issue tem decisão sem `Recommended resolution` | responder e rodar `/flow:run N` |
 | `PIPELINE:SKIPPED spec-mismatch` | issue não bate com o código | defeito da issue, não da implementação |
 | `PIPELINE:FAILED <motivo>` | check vermelho ou base inexistente | você decide |
 
@@ -508,24 +532,24 @@ Toda etapa termina com uma linha sozinha, que o orquestrador ou o script lê. Pr
 <br>
 
 ```bash
-# na raiz do repo alvo
-PIPE=$(find ~/.claude/plugins ~/Documentos/Projetos/claude-workflow -path '*flow/scripts/pipeline.sh' 2>/dev/null | head -1)
+# dentro do repo alvo
+PIPE=$(find ~/.claude/skills/flow/ ~/Documentos/Projetos/claude-workflow -path '*flow/scripts/pipeline.sh' 2>/dev/null | head -1)
 
 $PIPE backlog.md
 $PIPE "fix: botão X não salva" "feat: exportar CSV"
 
-PIPELINE_JOBS=3    # paralelismo (default 3)
+PIPELINE_JOBS=3    # issues em implementação/QA ao mesmo tempo (default 3)
 PIPELINE_YOLO=1    # --dangerously-skip-permissions em vez da allowlist
 ```
 
 `backlog.md`, uma linha por item:
 
 ```
-- [ ] fix: <descrição>     -> /flow:issue --agent
-- [ ] feat: <descrição>    -> /flow:feature --agent
+- [ ] fix: <descrição>     -> spec com a skill issue
+- [ ] feat: <descrição>    -> spec com a skill feature
 ```
 
-Ao terminar, o script marca cada linha: `[x]` para QA PASS (com o link do PR), `[?]` quando precisa de decisão humana e `[!]` quando falhou. Os logs ficam em `.pipeline-logs/`.
+O script abre **uma** sessão `claude -p "/flow:run --headless --backlog ..."`. Sem ninguém olhando, o orquestrador roda os estágios em ondas, em primeiro plano, então a sessão só termina quando tudo terminou. Cada linha recebe `[x]` (QA PASS, com o link do PR), `[?]` (precisa de decisão sua, com as perguntas no relatório) ou `[!]` (falhou). Quadro ao vivo de outro terminal: `flowctl.py ls`. Logs em `.git/flow/logs/`.
 
 </details>
 
@@ -556,12 +580,13 @@ Detecta pnpm, npm, yarn ou bun pelo lockfile.
 plugins/flow/
 ├── .claude-plugin/plugin.json
 ├── skills/
-│   ├── issue · feature · implement · verify · merge · release · learn   → /flow:*
+│   ├── issue · feature · implement · verify · merge · release · learn · run   → /flow:*
 │   └── issue-spec · feature-spec · agent-pipeline · qa-criteria · brain
 │       scoped-checks · pr-delivery · repo-conventions              → apoio (fora do menu)
-├── agents/   implementer · qa · explorer · log-reader
-├── hooks/    hooks.json · guard-bash · biome-on-edit · verdict-guard
-└── scripts/  codemap.py · brain.py · wt.sh · pipeline.sh · sync-codex.py · sync-agy.py
+├── agents/   spec · implementer · qa · explorer · log-reader
+├── hooks/    hooks.json · guard-bash · biome-on-edit · verdict-guard · model-announce
+├── scripts/  flowctl.py · codemap.py · brain.py · wt.sh · pipeline.sh · sync-codex.py · sync-agy.py
+└── tests/    test_hooks.py (hooks + flowctl)
 ```
 
 </details>

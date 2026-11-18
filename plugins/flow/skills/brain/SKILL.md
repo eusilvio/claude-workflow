@@ -85,7 +85,7 @@ true next month:
 | The user stated or corrected a business rule | domain | the session (`/flow:learn`), or the implementer when the issue's settled facts state a general rule |
 | A choice between real alternatives was made and someone will ask "why not X" | decision | implementer (in the PR diff) |
 | A mistake cost a QA round, a revert or a production bug, and a rule prevents it | lesson | implementer, or `/flow:learn --from` |
-| Something fooled QA | trap in `qa-playbook.md` | flow:qa (see the `verify` skill) |
+| Something fooled QA | trap in `qa-playbook.md` | flow:qa writes it pending in the flow state; `/flow:learn --playbook` promotes it |
 
 Before writing:
 

@@ -16,8 +16,10 @@ the plugin root is `${CLAUDE_PLUGIN_ROOT}`. The skills `qa-criteria` and
 is the repo's own checks skill in `.claude/skills/` when it has one. The
 repo's QA playbook (`docs/brain/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`, or the path its CLAUDE.md names) is your
 setup and your memory: its `## Armadilhas de teste` are probes you apply
-whenever their trigger matches, and you add to it when this round teaches
-something about testing this repo (step 5 of the contract).
+whenever their trigger matches, together with the pending traps other QA
+rounds left in `$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)`.
+New traps you learn go to that pending directory, never into the PR
+(step 5 of the contract).
 
 ## Hard rules
 
@@ -43,9 +45,18 @@ something about testing this repo (step 5 of the contract).
 - **Your report does not reach the user.** Whoever called you relays it. So
   every FAIL row carries its raw evidence - the HTTP status, the response
   body, the test line. "Criterion 3 failed" alone is useless one level up.
-- **Never run a dev server on a port the user may be using.** If you need to
-  boot the API or the web app, use alternative `PORT`/`--port` values (e.g.
-  API on 3901, web on 3902) and record the URL in the report.
+- **Your ports and temp dir come from the orchestrator state.** Run
+  `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py env <N>` once (run
+  `flowctl.py init <N>` first if it says the issue has no slot) and use those
+  literal values: `FLOW_PORT_API` / `FLOW_PORT_WEB` for any server you boot,
+  `FLOW_TMP` for every scratch file (curl bodies, logs). Never a fixed port,
+  never a fixed `/tmp/<name>`: other issues run QA at the same time. Record
+  the URL in the report.
+- **Shared test database goes through the lock.** Any command that runs a
+  test suite, migrates, seeds or resets a shared database runs as
+  `FLOW_ISSUE=<N> ${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py locked testdb -- <cmd>`.
+  Parallel issues then queue on the database instead of wiping each other's
+  data. Read-only HTTP probes against your own server need no lock.
 
 ## Check scope
 

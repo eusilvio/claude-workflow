@@ -1,8 +1,8 @@
 ---
 name: learn
-description: Add durable knowledge to the repo's brain (docs/brain/). With a sentence, turns a business rule, decision or lesson into a note. With --from <issue-or-PR>, distills 0-3 notes from a finished issue, its PR and QA reports. With --check, reviews stale notes. Writes to the working tree; never commits.
-argument-hint: "<fato em uma frase>" | --from <issue#|pr#> | --check
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Edit, Grep, Glob, AskUserQuestion
+description: Add durable knowledge to the repo's brain (docs/brain/). With a sentence, turns a business rule, decision or lesson into a note. With --from <issue-or-PR>, distills 0-3 notes from a finished issue, its PR and QA reports. With --check, reviews stale notes. With --playbook, promotes the QA traps pending in the flow state into the repo's QA playbook. Writes to the working tree; never commits.
+argument-hint: "<fato em uma frase>" | --from <issue#|pr#> | --check | --playbook
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(ls:*), Bash(rm:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Read, Write, Edit, Grep, Glob, AskUserQuestion
 ---
 
 Arguments: $ARGUMENTS
@@ -53,8 +53,34 @@ then: still true -> bump `updated`; changed -> rewrite to match the code;
 obsolete -> delete note and INDEX line. Fix every `ANCHOR`, `LINK`,
 `UNLISTED`, `INDEX` and `META` line. Rerun until clean.
 
+## Mode 4 - promote QA traps (`/flow:learn --playbook`)
+
+`flow:qa` never writes the playbook inside a PR (parallel PRs would conflict
+on it). It leaves one file per issue in
+`$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)/<N>.md`. This mode
+moves them into the repo.
+
+1. List the pending files. None: say so and stop.
+2. Open the repo's playbook (`docs/brain/qa-playbook.md`, an existing legacy
+   `docs/memory/qa-playbook.md`, or the path CLAUDE.md names). Missing:
+   create it from `${CLAUDE_PLUGIN_ROOT}/skills/verify/playbook-template.md`.
+3. For each pending file whose issue PR was merged (`gh pr list --state
+   merged --search "#N in:body"`) - unmerged ones stay pending unless the
+   user says otherwise:
+   - `## Setup` lines: append those the playbook does not already say.
+   - Traps with an existing id (`T<n>`): apply the bump (`vista`, `última`,
+     `Origem`) to that entry.
+   - New traps (`T?`): dedupe against the playbook by `Gatilho` + probe
+     (same -> bump instead); otherwise append with the next free `T<n>`.
+4. Cap at 30 traps: over it, merge the closest pair or drop the one with the
+   lowest `vista` and oldest `última`. A trap at `vista 3x` or more: list it
+   in the report with a suggestion to make it automatic (test helper, lint
+   rule, CLAUDE.md rule, schema constraint).
+5. Delete each promoted pending file (`rm`), only after the playbook edit
+   is written.
+
 ## End
 
 Run `brain.py check --changed` and report the notes written, updated or
-retired, as paths. Do NOT commit: notes are reviewed like code, so leave them
+retired (or the traps promoted), as paths. Do NOT commit: notes are reviewed like code, so leave them
 in the working tree (or the current PR branch) and say so.
