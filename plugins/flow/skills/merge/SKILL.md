@@ -2,7 +2,7 @@
 name: merge
 description: Review and squash-merge a feature PR after CI, QA and diff gates, delete the branch and its worktree, and close the linked issues. Human-only.
 argument-hint: <pr-number> [extra-issue# ...]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*)
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Skill
 model: sonnet
 disable-model-invocation: true
 ---
@@ -141,7 +141,30 @@ Close the item in the orchestrator state, for every closed issue:
 `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py done <N>` (ignore "sem estado":
 the issue never went through `/flow:run`).
 
-## 6. Confirm
+## 6. Learn - run it, do not suggest it
+
+The user should not have to judge whether an issue taught something. Decide
+here and run the `flow:learn` skill yourself (Skill tool). Skip silently
+when the repo has no `docs/brain/`.
+
+- **Playbook.** `ls "$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)"`
+  lists a `<N>.md` for an issue just closed -> run `flow:learn` with
+  `--playbook --auto`. Promoting is mechanical and dedupes, so it always runs
+  when there is something pending.
+- **Distill.** Run `flow:learn` with `--from <N> --auto` for a closed issue
+  only when it carries a signal that something durable happened:
+  - a `## QA report` with `VERIFY:FAIL` (it cost a round);
+  - `## Open decisions` resolved in the body or in comments;
+  - the `bug` label, a revert, or an implementer dispute / `spec-mismatch`.
+
+  No signal -> do not run it. A clean first-round PASS rarely holds a lesson
+  the code and its tests do not already carry.
+
+The learn skill applies its own bar and often writes nothing; that is the
+expected result, not a failure. Notes land in the main checkout's working
+tree, uncommitted (learn never commits).
+
+## 7. Confirm
 
 Report: PR URL + merge status, CI status, QA verdict + round number + every
 UNVERIFIED criterion the user is accepting, review verdict (minor findings if
@@ -149,11 +172,7 @@ any), remote+local feature branch and worktree deleted, issues closed
 (numbers), which branch the main checkout is on and whether the local base
 is at the merged commit.
 
-If the repo has `docs/brain/` and the issue had QA FAILs, open decisions or
-a `bug` label, end with the suggestion `/flow:learn --from <issue>` - those
-are the issues most likely to hold a lesson worth keeping.
-
-If `ls "$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)"` lists a
-`<N>.md` for a merged issue, QA learned something about testing this repo:
-suggest `/flow:learn --playbook` to promote the pending traps into the repo's
-QA playbook.
+Then what step 6 did, in one or two lines: notes written or updated (paths,
+uncommitted - the user commits them), traps promoted, or "nada durável para
+o brain" with the one-line reason. Never end with a `/flow:learn` suggestion:
+step 6 already decided.

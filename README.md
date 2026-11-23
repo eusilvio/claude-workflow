@@ -327,7 +327,7 @@ flowchart LR
   - o limite é de 30 armadilhas;
   - quando uma armadilha é vista 3 vezes, o QA sugere transformá-la em algo automático (teste, lint, regra no `CLAUDE.md`), porque memória serve para o que ainda não dá para automatizar.
 
-O QA **não** commita o playbook no PR: com várias issues em QA ao mesmo tempo, cada PR acrescentando linhas no mesmo arquivo daria conflito entre todos eles. A armadilha nova vai para `.git/flow/playbook/<N>.md`, que todo worktree e todo QA seguinte já enxergam na hora, e o `/flow:learn --playbook` promove as pendentes para o `qa-playbook.md` quando você quiser (o `/flow:merge` avisa quando há alguma).
+O QA **não** commita o playbook no PR: com várias issues em QA ao mesmo tempo, cada PR acrescentando linhas no mesmo arquivo daria conflito entre todos eles. A armadilha nova vai para `.git/flow/playbook/<N>.md`, que todo worktree e todo QA seguinte já enxergam na hora, e o `/flow:merge` promove as pendentes para o `qa-playbook.md` sozinho (roda `/flow:learn --playbook --auto`), e você também pode rodar `/flow:learn --playbook` quando quiser.
 
 <br>
 
@@ -410,7 +410,7 @@ O desconto do orçamento é aplicado só em `buildQuoteTotals`; o service só pe
 | `/flow:issue` · `/flow:feature` | lê | cita as notas usadas no cabeçalho (`Brain: [[slug]]`), e o implementer lê as mesmas |
 | `/flow:implement` | implementer, no diff | decisão ou regra durável vira nota; `check --changed` obriga a revisar as notas ancoradas no que mudou |
 | `/flow:verify` | `flow:qa` | armadilhas de teste no `qa-playbook.md` |
-| `/flow:merge` | sugere | `/flow:learn --from <issue>` quando a issue teve FAIL, decisão em aberto ou era bug |
+| `/flow:merge` | roda sozinho | `/flow:learn --from <issue> --auto` quando a issue teve FAIL, decisão em aberto, bug ou revert (critério rígido, máx. 2 notas, zero é o normal) e `--playbook --auto` quando há armadilha pendente |
 | `/flow:learn "<fato>"` | você | regra ou correção dita na conversa vira nota, conferida contra o código |
 | `/flow:learn --from 231` | você aprova | de 0 a 3 notas destiladas de issue, PR e QA reports |
 | `/flow:learn --check` | você | revisa as notas `STALE?` |

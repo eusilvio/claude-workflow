@@ -1,7 +1,7 @@
 ---
 name: learn
 description: Add durable knowledge to the repo's brain (docs/brain/). With a sentence, turns a business rule, decision or lesson into a note. With --from <issue-or-PR>, distills 0-3 notes from a finished issue, its PR and QA reports. With --check, reviews stale notes. With --playbook, promotes the QA traps pending in the flow state into the repo's QA playbook. Writes to the working tree; never commits.
-argument-hint: "<fato em uma frase>" | --from <issue#|pr#> | --check | --playbook
+argument-hint: "<fato em uma frase>" | --from <issue#|pr#> [--auto] | --check | --playbook [--auto]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(ls:*), Bash(rm:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Read, Write, Edit, Grep, Glob, AskUserQuestion
 ---
 
@@ -46,6 +46,28 @@ line it prints.
    each with its type, slug and first sentence. Write only the chosen ones,
    with `source: "#N, PR #M"` and anchors from the PR's diff.
 
+### `--auto` (called by `/flow:merge`, nobody to ask)
+
+Same steps 1-3, but step 4 has no question: you decide, with a stricter bar.
+Write a candidate only when ALL hold:
+
+- **It changes what the next agent does.** Someone working in that area
+  next month, reading only the code and the brain, would plausibly make the
+  same mistake or break the same rule without this note.
+- **The code does not already say it.** A type, a test, a constraint or a
+  comment at the anchor that makes the rule obvious beats a note.
+- **It is general.** It names a defect class or a product rule, not this
+  issue's instance ("validate route ids as uuid before querying", not "the
+  departments route returned 500").
+- **Nothing covers it yet**: no brain note, CLAUDE.md line or playbook trap.
+  Covered but outdated -> update that note instead of adding one.
+
+At most 2 notes. Zero is the expected outcome for most issues: a fix that
+QA caught and the implementer corrected in one round, with a test guarding
+it, usually needs no note - the test is the memory. Report each written note
+in one line (path + why it passes the bar) and the dropped candidates in one
+line with the reason.
+
 ## Mode 3 - review (`/flow:learn --check`)
 
 Run `brain.py check`. For every `STALE?`, read the note and its anchors,
@@ -59,6 +81,9 @@ obsolete -> delete note and INDEX line. Fix every `ANCHOR`, `LINK`,
 on it). It leaves one file per issue in
 `$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)/<N>.md`. This mode
 moves them into the repo.
+
+With `--auto` (called by `/flow:merge`) nothing changes except that the
+user is not asked about unmerged files: they simply stay pending.
 
 1. List the pending files. None: say so and stop.
 2. Open the repo's playbook (`docs/brain/qa-playbook.md`, an existing legacy
