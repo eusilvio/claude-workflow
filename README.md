@@ -183,10 +183,10 @@ Os estágios conversam por `SendMessage`: no round 2, o implementer ainda tem o 
 | 📝 | `/flow:issue <descrição>` | Investiga o código e abre issue de correção ou melhoria: mapa `path:linha`, contratos entre camadas, decisões em aberto, critérios com `verify:` | `ISSUE:<n>` |
 | ✨ | `/flow:feature <descrição>` | Para o que ainda não existe: onde vai morar, qual padrão espelhar, o que é MVP e o que fica de fora | `ISSUE:<n>` |
 | 🔨 | `/flow:implement <n> [--here]` | Gate de decisões em aberto, implementação no worktree da issue (`--here`: no checkout atual), self-review, checks escopados ao diff e PR com `Closes #n` | `PR: <url>` |
-| 🔍 | `/flow:verify <n>` | QA por comportamento: roda os `verify:`, testa os caminhos de falha, posta o `## QA report` na issue | `VERIFY:*` |
+| 🔍 | `/flow:verify <n> [--realtime]` | QA por comportamento: roda os `verify:`, testa os caminhos de falha, posta o `## QA report` na issue. `--realtime` abre uma página local animada em que o mascote do flow percorre as estações de teste e carimba cada critério enquanto o QA roda | `VERIFY:*` |
 | 🚢 | `/flow:merge <pr>` | Gates de CI, QA e diff, squash merge, apaga branch e worktree, fecha as issues | relatório |
 | 🏷️ | `/flow:release <pr>` | Merge commit da branch de integração na default, preservando as duas | relatório |
-| 🎛️ | `/flow:run <#n \| "fix: ..." \| "feat: ..."> [--backlog f] [--jobs K]` | Orquestra várias issues: spec, gate, agenda sem conflito de arquivo, implement + QA em paralelo, loop de correção, quadro | itens prontos para merge |
+| 🎛️ | `/flow:run <#n \| "fix: ..." \| "feat: ..."> [--backlog f] [--jobs K] [--realtime]` | Orquestra várias issues: spec, gate, agenda sem conflito de arquivo, implement + QA em paralelo, loop de correção, quadro | itens prontos para merge |
 | 🧠 | `/flow:learn <fato \| --from N \| --check \| --playbook>` | Grava conhecimento durável no [cérebro do repo](#brain): regra dita na conversa, destilação de uma issue fechada, revisão de notas velhas ou promoção das armadilhas de QA pendentes | notas no working tree |
 
 `/flow:merge` e `/flow:release` têm `disable-model-invocation`: **só rodam quando você digita**. Nenhum agente, skill ou script consegue chamá-los.

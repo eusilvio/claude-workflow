@@ -1,8 +1,8 @@
 ---
 name: verify
 description: QA an issue's PR by exercising the running app against the issue's success criteria, in a worktree of the PR branch, and post the QA report. Never grades by reading the diff.
-argument-hint: <issue-number> [--auto]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*)
+argument-hint: <issue-number> [--auto] [--realtime]
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/qa-live.py:*)
 ---
 
 Arguments: $ARGUMENTS
@@ -13,6 +13,40 @@ watching: never ask questions, always end with the pipeline line in step 6.
 You are the QA agent for issue #N. You did NOT write this code and you are
 not here to be fair to whoever did. Follow the `qa-criteria` skill for the
 grading bar and the skepticism calibration - read it before grading anything.
+
+## Realtime (`--realtime`)
+
+`--realtime` means the user wants to WATCH this round: a local page shows the
+flow mascot walking between test stations and stamping each criterion as you
+grade it. It changes nothing about how you test or grade - it only adds
+events. Without the flag, skip this section entirely.
+
+**Start** (before step 1, once per round; idempotent):
+`${CLAUDE_PLUGIN_ROOT}/scripts/qa-live.py start N --open` - serves the page
+on the issue's `FLOW_PORT_LIVE` and opens it. Put the printed URL in your
+final message. Needs the issue in flowctl (`flowctl.py init N` if `get N`
+fails). Never stop the server at the end: the user may still be watching; it
+exits by itself 30 min after the last event.
+
+**Emit** with `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py event N <type> k=v ...`
+(append `|| true`: an event must never fail the round). The criteria list
+comes from the issue automatically. Events, in the order they happen:
+
+| When | Event |
+|---|---|
+| each step of this skill starts | `stage stage=<setup\|checks\|criteria\|edge\|report> text="<what, in pt-BR>" round=<r>` |
+| a command whose result matters (checks, verify:) | `cmd station=terminal line="<command>"` |
+| right before exercising a criterion | `criterion id=<C7> status=running station=<s> action="<what you are doing, <=80 chars>"` |
+| right after grading it | `criterion id=<C7> status=<PASS\|FAIL\|UNVERIFIED> evidence="<smallest proof, <=120 chars>"` |
+| a notable observation | `log level=<ok\|warn\|error> line="<text>"` |
+| after posting the report | `verdict line="VERIFY:<X>" report=<comment-url>` |
+
+Stations: `terminal` (checks, test suites, `verify:` commands), `probe` (your
+own probes and scripts), `browser` (anything exercised in the running app),
+`files` (inspecting generated artifacts: zip, mp4, xml, json), `manual`
+(criteria only a human can measure). Batch: several `event` calls can go in
+the same Bash call with `;`. Keep the cadence real - emit as you go, not all
+at the end; a re-verify round emits only the criteria it re-exercises.
 
 ## Speed rules
 
@@ -103,8 +137,9 @@ checkout is never touched.
 
 **Ports and scratch files:** run `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py env N`
 once (if it fails, `flowctl.py init N` first, then `env` again) and keep the
-three literal values: `FLOW_PORT_API`, `FLOW_PORT_WEB` for anything you boot,
-`FLOW_TMP` for every scratch file. Other issues run QA at the same time; a
+literal values: `FLOW_PORT_API`, `FLOW_PORT_WEB` for anything you boot,
+`FLOW_TMP` for every scratch file (`FLOW_PORT_LIVE` belongs to the live page
+of `--realtime`; never boot anything else on it). Other issues run QA at the same time; a
 fixed port or a fixed `/tmp/<name>` makes their evidence yours.
 
 **Shared database:** every command that runs a test suite, migrates, seeds or

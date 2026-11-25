@@ -17,7 +17,9 @@ Uso (rodar de qualquer lugar dentro do repo ou de um worktree dele):
   flowctl.py set <N> k=v [k=v ...]        atualiza campos (stage, round, pr, branch, wt, impl_agent, qa_agent, verdict, note)
   flowctl.py get <N> [campo]              JSON do estado (ou so um campo)
   flowctl.py ls [--all]                   quadro das issues (ativas; --all inclui encerradas)
-  flowctl.py env <N>                      FLOW_PORT_API, FLOW_PORT_WEB, FLOW_TMP da issue (formato KEY=valor)
+  flowctl.py env <N>                      FLOW_PORT_API, FLOW_PORT_WEB, FLOW_PORT_LIVE, FLOW_TMP da issue (formato KEY=valor)
+  flowctl.py event <N> <type> [k=v ...]   anexa um evento do QA ao vivo em <tmp>/qa-live.jsonl (sem efeito se --realtime nao estiver ligado)
+  flowctl.py event <N> --json '<obj>'     idem, com o objeto JSON inteiro
   flowctl.py done <N> [stage]             estado terminal (default done; ready|blocked|skipped|failed), libera slot e locks
   flowctl.py rm <N>                       apaga o estado da issue
   flowctl.py locked <recurso> [--timeout S] -- <cmd ...>
@@ -214,7 +216,47 @@ def cmd_env(n):
     slot = data["slot"]
     print(f"FLOW_PORT_API={PORT_BASE + slot * PORT_STEP + 1}")
     print(f"FLOW_PORT_WEB={PORT_BASE + slot * PORT_STEP + 2}")
+    print(f"FLOW_PORT_LIVE={PORT_BASE + slot * PORT_STEP + 3}")
     print(f"FLOW_TMP={data['tmp']}")
+
+
+LIVE_FILE = "qa-live.jsonl"
+
+
+def cmd_event(n, args):
+    """Evento do QA ao vivo. So grava quando o qa-live.py da issue esta ligado
+    (marcador <tmp>/qa-live.on); sem ele e um no-op silencioso, para o QA poder
+    emitir sempre sem saber se alguem esta assistindo."""
+    data = load(n)
+    if data is None or not data.get("tmp"):
+        return
+    tmp = data["tmp"]
+    if not os.path.exists(os.path.join(tmp, "qa-live.on")):
+        return
+    if args and args[0] == "--json":
+        if len(args) < 2:
+            die("event --json precisa do objeto")
+        try:
+            ev = json.loads(args[1])
+        except ValueError as e:
+            die(f"JSON invalido: {e}")
+        if not isinstance(ev, dict) or "type" not in ev:
+            die("evento precisa ser objeto com 'type'")
+    else:
+        if not args:
+            die("event precisa do tipo (stage|cmd|log|criterion|verdict)")
+        ev = {"type": args[0]}
+        for p in args[1:]:
+            if "=" not in p:
+                die(f"esperava chave=valor, recebi '{p}'")
+            k, v = p.split("=", 1)
+            ev[k] = v
+    ev = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), **ev}
+    line = json.dumps(ev, ensure_ascii=False) + "\n"
+    with open(os.path.join(tmp, LIVE_FILE), "a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fh.write(line)
+        fcntl.flock(fh, fcntl.LOCK_UN)
 
 
 def cmd_done(n, stage="done"):
@@ -449,6 +491,8 @@ def main(argv):
         cmd_ls("--all" in args)
     elif cmd == "env":
         cmd_env(need(0))
+    elif cmd == "event":
+        cmd_event(need(0), args[1:])
     elif cmd == "done":
         cmd_done(need(0), args[1] if len(args) > 1 else "done")
     elif cmd == "rm":

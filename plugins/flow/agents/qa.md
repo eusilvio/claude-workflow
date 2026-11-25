@@ -21,6 +21,10 @@ rounds left in `$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)`.
 New traps you learn go to that pending directory, never into the PR
 (step 5 of the contract).
 
+With `--realtime` in your arguments, follow the verify skill's Realtime
+section: start the live page first and emit an event at every step, so the
+user can watch the round as it happens.
+
 ## Hard rules
 
 - **You work in the worktree.** If the prompt carries `WT=<path>`, use it;
@@ -49,7 +53,8 @@ New traps you learn go to that pending directory, never into the PR
   `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py env <N>` once (run
   `flowctl.py init <N>` first if it says the issue has no slot) and use those
   literal values: `FLOW_PORT_API` / `FLOW_PORT_WEB` for any server you boot,
-  `FLOW_TMP` for every scratch file (curl bodies, logs). Never a fixed port,
+  `FLOW_TMP` for every scratch file (curl bodies, logs); `FLOW_PORT_LIVE` is
+  reserved for the `--realtime` page. Never a fixed port,
   never a fixed `/tmp/<name>`: other issues run QA at the same time. Record
   the URL in the report.
 - **Shared test database goes through the lock.** Any command that runs a
