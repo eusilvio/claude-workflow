@@ -313,6 +313,13 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         break;
       }
       case "meta": { const it = ensure(ev.issue, false); it.title = ev.title || it.title; break; }
+      case "qapart": {
+        const it = ensure(ev.issue, false);
+        it.qaParts = { done: ev.done, total: ev.total };
+        const txt = { planned: "planejada", running: "começou", done: "terminou", blocked: "bloqueou" }[ev.state] || ev.state;
+        log(`#${ev.issue} QA parte ${ev.part} ${txt} · ${ev.done}/${ev.total}`, ev.state === "blocked" ? "bad" : ev.state === "done" ? "ok" : "dim");
+        break;
+      }
       case "slice": {
         const it = ensure(ev.issue, false);
         if (ev.state === "cleared") { it.parts = null; log(`#${ev.issue} sem corte: um implementador`, "dim"); break; }
@@ -383,7 +390,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     return ({
       queued: ["na fila", "#8d97b3"], spec: ["escrevendo a spec", "#c4cbe0"],
       implement: [it.parts && it.parts.total ? `equipe · ${it.parts.done}/${it.parts.total} partes` : p ? `programando · ${p.commits}c ${p.files}a` : "programando", "#f0a183"],
-      qa: [q && q.total ? `testando · ${q.pass + q.fail + q.unverified}/${q.total}` : `testando · rodada ${it.round}`, "#9cc8ff"],
+      qa: [it.qaParts && it.qaParts.total && it.qaParts.done < it.qaParts.total ? `QA em equipe · ${it.qaParts.done}/${it.qaParts.total}` : q && q.total ? `testando · ${q.pass + q.fail + q.unverified}/${q.total}` : `testando · rodada ${it.round}`, "#9cc8ff"],
       fix: [`corrigindo · rodada ${it.round}`, "#f2c14e"], ready: ["pronto p/ merge", "#4fd18b"],
       blocked: ["bloqueado", "#ff6470"], failed: ["falhou", "#ff6470"], skipped: ["pulado", "#ff6470"],
     })[it.stage] || [it.stage, "#c4cbe0"];

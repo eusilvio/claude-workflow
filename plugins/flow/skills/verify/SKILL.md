@@ -1,7 +1,7 @@
 ---
 name: verify
 description: QA an issue's PR by exercising the running app against the issue's success criteria, in a worktree of the PR branch, and post the QA report. Never grades by reading the diff.
-argument-hint: <issue-number> [--auto] [--realtime]
+argument-hint: <issue-number> [--auto] [--realtime] [--part <id>]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/qa-live.py:*)
 ---
 
@@ -13,6 +13,57 @@ watching: never ask questions, always end with the pipeline line in step 6.
 You are the QA agent for issue #N. You did NOT write this code and you are
 not here to be fair to whoever did. Follow the `qa-criteria` skill for the
 grading bar and the skepticism calibration - read it before grading anything.
+
+## Part mode (`--part <id>`)
+
+Only `/flow:run` passes it, with `--auto`, when it split the QA of a large
+issue among several QA agents running at the same time. Without it, skip this
+section. Everything else in this skill applies - grading bar, skepticism,
+evidence, re-verify rules - with these differences:
+
+- **Your scope:** `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py qapart N show <id>`
+  prints `criteria` (the ONLY criteria you grade), `scope`, `round`,
+  `FLOW_PORT_API` / `FLOW_PORT_WEB` / `FLOW_TMP` (use these, NOT
+  `flowctl.py env N`: other parts of the same issue run next to you),
+  `report_path` and `others` (criteria other parts grade - never touch them).
+- **Your worktree** is in `WT=` of the prompt and is yours alone; build and
+  boot there on your ports.
+- **Edge cases:** grade the ones attached to your criteria. Scope `int`
+  grades the global checks (step 2: lint, typecheck, full suite, build),
+  its criteria (usually the cross-cutting ones: end-to-end flow, lint/types
+  green, bundle, i18n parity) and every edge case no part owns. A part
+  `scope=part` does NOT run the global checks: only the `verify:` commands
+  and probes of its own criteria.
+- **Re-verify round:** apply the step 1 rules to your criteria only; rows you
+  inherit still go in your table, marked `herdado round <r-1>`.
+- **No comment on the issue.** Write your partial report to `report_path`
+  with exactly these sections (the orchestrator merges every part into one
+  `## QA report` mechanically - headings and table columns must match):
+  ```
+  ### Context
+  <one paragraph: how you exercised your criteria, ports, data>
+  ### Criteria
+  | Criterion | Result | Evidence |
+  |---|---|---|
+  | C7 <criterion text> | PASS | <action -> observed> |
+  ### Edge cases
+  | Case | Result | Evidence |
+  |---|---|---|
+  ### Defects
+  1. `path:line` - problem - suggested fix
+  ### Findings outside the criteria
+  1. ...
+  ### Not tested
+  - ...
+  ### Traps
+  T3, T12
+  ```
+  Every criterion of yours gets a row starting with its id. Traps you learn
+  still go to the pending playbook file (step 5), appended - other parts
+  write to the same file.
+- **Last line:** `QAPART:PASS <id>`, `QAPART:FAIL <id>` or
+  `QAPART:BLOCKED <id> <reason>` - not a `VERIFY:` line; the merged verdict
+  is the orchestrator's.
 
 ## Realtime (`--realtime`)
 

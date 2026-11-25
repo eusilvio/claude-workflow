@@ -37,6 +37,14 @@ overlap/gate gravam sozinhos os eventos do run em <dir>/run-live.jsonl.
   flowctl.py slice <N> ls [--json]        partes da issue
   flowctl.py slice <N> check              partes que disputam o mesmo caminho (exit 1 se houver)
   flowctl.py slice <N> clear              apaga o corte (volta a um implementador so)
+  flowctl.py qapart <N> set <id> criteria=C1,C2 [scope=part|int] [brief=...]
+                                          parte do QA (orquestrador divide os criterios; int = checks globais + resto)
+  flowctl.py qapart <N> state <id> <planned|running|done|blocked> [k=v ...]
+  flowctl.py qapart <N> show <id>         JSON da parte: criterios, portas, worktree, arquivo do relatorio parcial
+  flowctl.py qapart <N> ls | clear
+  flowctl.py qapart <N> merge sha=<sha> [--post]
+                                          junta os relatorios parciais do round num QA report unico, posta na
+                                          issue com --post e termina com a linha VERIFY:*
   flowctl.py playbook-dir                 diretorio das armadilhas de QA pendentes
   flowctl.py backlog <arquivo> pending    itens "- [ ] fix:|feat:" pendentes (linha<TAB>tipo<TAB>descricao)
   flowctl.py backlog <arquivo> mark <linha> <x|?|!> <nota>
@@ -400,6 +408,212 @@ def cmd_slice(n, args):
         die(f"acao desconhecida: slice {action}")
 
 
+QA_PART_PORTS = 3  # pares API/WEB extras por issue: +4/+5, +6/+7, +8/+9 (int usa +1/+2)
+
+
+def _qa_dir(data, n):
+    tmp = data.get("tmp") or os.path.join(state_dir(), "tmp", str(n))
+    return os.path.join(tmp, "qa", f"round{data.get('round') or 1}")
+
+
+def _md_sections(text):
+    out, cur = {}, None
+    for line in text.splitlines():
+        m = re.match(r"^#{2,3}\s+(.+?)\s*$", line)
+        if m:
+            cur = m.group(1).strip().lower()
+            out.setdefault(cur, [])
+            continue
+        if cur is not None:
+            out[cur].append(line)
+    return out
+
+
+def _table_rows(lines):
+    rows = []
+    for l in lines:
+        t = l.strip()
+        if not t.startswith("|") or re.match(r"^\|[\s:|-]+\|$", t):
+            continue
+        cells = [c.strip() for c in t.strip("|").split("|")]
+        if cells and cells[0].lower() in ("criterion", "critério", "criterio", "case", "caso"):
+            continue
+        rows.append(cells)
+    return rows
+
+
+def _crit_key(cells):
+    m = re.match(r"^\D*?(\d+)", cells[0] if cells else "")
+    return (0, int(m.group(1))) if m else (1, cells[0] if cells else "")
+
+
+def _find(sec, *names):
+    for k, v in sec.items():
+        if any(k.startswith(n) for n in names):
+            return v
+    return []
+
+
+def qa_merge(n, data, sha, post):
+    parts = data.get("qa_parts") or {}
+    qd = _qa_dir(data, n)
+    crit, edge, defects, findings, nottested, context, traps, missing, blocked = [], [], [], [], [], [], [], [], []
+    for pid, p in parts.items():
+        f = os.path.join(qd, f"{pid}.md")
+        if p.get("state") == "blocked":
+            blocked.append(f"{pid}: {p.get('note', 'sem motivo')}")
+        if not os.path.isfile(f):
+            missing.append(pid)
+            continue
+        sec = _md_sections(open(f, encoding="utf-8").read())
+        crit += [r + [pid] for r in _table_rows(_find(sec, "criteria", "critérios", "criterios"))]
+        edge += [r + [pid] for r in _table_rows(_find(sec, "edge", "casos de borda"))]
+        for name, acc in (("defect", defects), ("defeito", defects), ("finding", findings), ("achado", findings),
+                          ("not tested", nottested), ("não testado", nottested), ("nao testado", nottested)):
+            for l in _find(sec, name):
+                t = re.sub(r"^\s*(?:\d+\.|[-*])\s+", "", l).strip()
+                if t:
+                    acc.append(f"[{pid}] {t}")
+        ctx = " ".join(l.strip() for l in _find(sec, "context", "contexto") if l.strip())
+        if ctx:
+            context.append(f"**{pid}** ({', '.join(p.get('criteria', [])) or 'checks globais'}): {ctx}")
+        for l in _find(sec, "traps", "armadilhas"):
+            if l.strip():
+                traps.append(l.strip())
+    crit.sort(key=_crit_key)
+    res = lambda rows, v: sum(1 for r in rows if len(r) > 1 and r[1].upper().startswith(v))
+    cp, cf, cu = res(crit, "PASS"), res(crit, "FAIL"), res(crit, "UNVERIFIED")
+    ep, ef, eu = res(edge, "PASS"), res(edge, "FAIL"), res(edge, "UNVERIFIED")
+    rnd = data.get("round") or 1
+    if cf or ef:
+        verdict = "FAIL"
+    elif blocked or missing:
+        verdict = "BLOCKED"
+    else:
+        verdict = "PASS"
+    out = [f"## QA report - round {rnd} @ {sha}", "",
+           f"**Verdict: {verdict}** ({cp} de {len(crit)} PASS, {cf} FAIL, {cu} UNVERIFIED · casos de borda: "
+           f"{ep} PASS, {ef} FAIL, {eu} UNVERIFIED)", "",
+           f"QA em {len(parts)} partes paralelas, cada uma no seu worktree e nas suas portas; "
+           f"este relatório junta as partes (coluna Parte).", ""]
+    out += [f"- {c}" for c in context] + ([""] if context else [])
+    out += ["| Criterion | Result | Evidence | Parte |", "|---|---|---|---|"]
+    out += [f"| {r[0]} | {r[1] if len(r) > 1 else ''} | {' | '.join(r[2:-1]) if len(r) > 3 else ''} | {r[-1]} |" for r in crit]
+    if edge:
+        out += ["", "### Edge cases", "", "| Case | Result | Evidence | Parte |", "|---|---|---|---|"]
+        out += [f"| {r[0]} | {r[1] if len(r) > 1 else ''} | {' | '.join(r[2:-1]) if len(r) > 3 else ''} | {r[-1]} |" for r in edge]
+    if defects:
+        out += ["", "### Defects"] + [f"{i}. {d}" for i, d in enumerate(defects, 1)]
+    if findings:
+        out += ["", "### Findings outside the criteria"] + [f"{i}. {d}" for i, d in enumerate(findings, 1)]
+    nt = nottested + [f"parte {m}: sem relatório parcial" for m in missing] + [f"parte bloqueada - {b}" for b in blocked]
+    out += ["", "### Not tested"] + ([f"- {x}" for x in nt] or ["- nada fora do que as partes listaram"])
+    if traps:
+        out += ["", "Armadilhas: " + " · ".join(dict.fromkeys(traps))]
+    report = "\n".join(out) + "\n"
+    os.makedirs(qd, exist_ok=True)
+    rp = os.path.join(qd, "report.md")
+    with open(rp, "w", encoding="utf-8") as fh:
+        fh.write(report)
+    print(f"relatorio: {rp}")
+    if post:
+        r = subprocess.run(["gh", "issue", "comment", str(n), "--body-file", rp], capture_output=True, text=True)
+        if r.returncode != 0:
+            die(f"gh issue comment falhou: {r.stderr.strip()}", 1)
+        print(f"REPORT: {r.stdout.strip()}")
+    if verdict == "FAIL" and rnd >= 3:
+        print("VERIFY:BLOCKED qa-loop-exhausted")
+    elif verdict == "BLOCKED":
+        print("VERIFY:BLOCKED " + ("; ".join(blocked) or "parte(s) sem relatorio: " + ", ".join(missing)))
+    else:
+        print(f"VERIFY:{verdict}")
+
+
+def cmd_qapart(n, args):
+    if not args:
+        die("qapart <N> set|state|show|ls|clear|merge")
+    action, rest = args[0], args[1:]
+    if action in ("set", "state", "clear"):
+        with _Guard():
+            data = load(n)
+            if data is None:
+                die(f"issue {n} sem estado - rode init antes")
+            parts = data.setdefault("qa_parts", {})
+            if action == "clear":
+                data.pop("qa_parts", None)
+            elif action == "set":
+                if not rest:
+                    die("qapart set <id> criteria=... [scope=part|int]")
+                pid, kv = rest[0], parse_kv(rest[1:])
+                if "criteria" in kv:
+                    kv["criteria"] = [x.strip() for x in str(kv["criteria"]).split(",") if x.strip()]
+                cur = parts.get(pid, {"id": pid, "state": "planned", "criteria": []})
+                cur.update(kv)
+                cur.setdefault("scope", "part")
+                if "port_index" not in cur:
+                    if cur["scope"] == "int":
+                        cur["port_index"] = 0
+                    else:
+                        used = {p.get("port_index") for p in parts.values()}
+                        free = [k for k in range(1, QA_PART_PORTS + 1) if k not in used]
+                        if not free:
+                            die(f"no maximo {QA_PART_PORTS} partes de QA alem da int (portas por issue)")
+                        cur["port_index"] = free[0]
+                parts[pid] = cur
+            else:
+                if len(rest) < 2:
+                    die("qapart state <id> <planned|running|done|blocked> [k=v ...]")
+                pid, st = rest[0], rest[1]
+                if pid not in parts:
+                    die(f"parte de QA {pid} nao existe na issue {n}")
+                if st not in ("planned", "running", "done", "blocked"):
+                    die(f"estado invalido: {st}")
+                parts[pid]["state"] = st
+                parts[pid].update(parse_kv(rest[2:]))
+            save(n, data)
+        if action == "clear":
+            print(f"#{n}: QA sem partes")
+            return
+        p = data["qa_parts"][rest[0]]
+        emit_run({"type": "qapart", "issue": int(n), "part": p["id"], "state": p.get("state"),
+                  "done": sum(1 for x in data["qa_parts"].values() if x.get("state") in ("done", "blocked")),
+                  "total": len(data["qa_parts"])})
+        print(json.dumps(p, ensure_ascii=False))
+        return
+    data = load(n)
+    if data is None:
+        die(f"issue {n} sem estado", 1)
+    parts = data.get("qa_parts") or {}
+    if action == "show":
+        pid = rest[0] if rest else die("qapart show <id>")
+        if pid not in parts:
+            die(f"parte de QA {pid} nao existe na issue {n}", 1)
+        p = dict(parts[pid])
+        slot = data.get("slot")
+        if slot:
+            k = p.get("port_index", 0)
+            base = PORT_BASE + slot * PORT_STEP
+            p["FLOW_PORT_API"], p["FLOW_PORT_WEB"] = (base + 1, base + 2) if k == 0 else (base + 2 + 2 * k, base + 3 + 2 * k)
+        qd = _qa_dir(data, n)
+        p["FLOW_TMP"] = os.path.join(qd, pid)
+        p["report_path"] = os.path.join(qd, f"{pid}.md")
+        p["round"] = data.get("round") or 1
+        p["others"] = {k: v.get("criteria", []) for k, v in parts.items() if k != pid}
+        os.makedirs(p["FLOW_TMP"], exist_ok=True)
+        print(json.dumps(p, ensure_ascii=False, indent=2))
+    elif action == "ls":
+        if not parts:
+            print(f"#{n}: QA sem partes (um agente)")
+            return
+        for p in parts.values():
+            print(f"{p['id']:<6} {p.get('scope', 'part'):<5} {p.get('state', '?'):<8} {','.join(p.get('criteria', [])) or '(checks globais)'}")
+    elif action == "merge":
+        kv = parse_kv([a for a in rest if "=" in a])
+        qa_merge(n, data, kv.get("sha", "?"), "--post" in rest)
+    else:
+        die(f"acao desconhecida: qapart {action}")
+
+
 def cmd_done(n, stage="done"):
     with _Guard():
         data = load(n)
@@ -637,6 +851,8 @@ def main(argv):
         cmd_ls("--all" in args)
     elif cmd == "env":
         cmd_env(need(0))
+    elif cmd == "qapart":
+        cmd_qapart(need(0), args[1:])
     elif cmd == "slice":
         cmd_slice(need(0), args[1:])
     elif cmd == "event":

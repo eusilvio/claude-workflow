@@ -47,8 +47,8 @@ Arguments:
   line of each item to mark it at the end.
 - `--jobs K` - maximum items in implement/QA at the same time (default 3).
 - `--parts P` - maximum implementers working on ONE issue at the same time
-  when you split it (default 4; step 3.5). `--no-slice` - never split: one
-  implementer per issue, as before.
+  when you split it (default 4; step 3.5). `--no-slice` - never split, neither
+  the implementation nor the QA: one agent per stage, as before.
 - `--realtime` - the user watches the run as a 3D office: each issue is an
   agent walking to the sector of its stage. In step 0, run
   `${CLAUDE_PLUGIN_ROOT}/scripts/qa-live.py run start --open` once and give
@@ -256,6 +256,60 @@ again, next wave. Later rounds use a fresh `Agent()` instead of
 mandatory scope, and the verify skill re-verifies from it, so nothing is
 lost.
 
+## 4.5 Split QA - several QA agents, one report
+
+The same judgment as step 3.5, for grading. QA only reads, so splitting it is
+cheap and safe; what matters is that every criterion is graded exactly once
+and the global checks run once.
+
+**Split the QA when** not `--no-slice` AND (the issue was sliced in step 3.5
+OR it has 20+ success criteria). Otherwise one QA agent, as before.
+
+**The cut:**
+- Sliced issue: one QA part per implementation part, with that part's
+  criteria (`q1` <- `p1`, ...). The contract's criteria go to `int`.
+- Not sliced, 20+ criteria: group the criteria yourself by the area their
+  `verify:` exercises (same area = same app to boot, same fixtures), 2-3
+  groups.
+- Always one `int` part (scope `int`): global checks (lint, typecheck, full
+  suite, build, bundle), the cross-cutting criteria (end-to-end flow,
+  "types/lint green", i18n parity, bundle size) and the edge cases no part
+  owns.
+- At most 3 parts besides `int` (each needs its own port pair).
+
+```
+$F qapart <n> set int scope=int criteria=<ids>
+$F qapart <n> set q1 criteria=<ids> "brief=<area>"
+...
+```
+Every criterion of the issue in exactly one part - check it before spawning.
+
+**Run a round:** `$F set <n> round=<r>` first (the parts read it). Each part
+gets its own worktree of the PR branch (`int` uses the issue WT):
+```
+WT_Q=$($WT_SH add <n>-qa-<id> <pr-branch>)       # int: the issue WT
+$F qapart <n> state <id> running wt=$WT_Q
+Agent(subagent_type: "flow:qa", description: "QA #<n> <id>",
+      prompt: "Arguments for the verify skill: `<n> --auto --part <id>` [--realtime]. WT=<WT_Q>. PR: <url>, branch <name>.")
+```
+All parts in ONE message. Record `agent=<id>` with `$F qapart <n> state`.
+On `QAPART:<X> <id>`: `$F qapart <n> state <id> done` (`blocked
+note=<reason>` for BLOCKED). When every part is done or blocked:
+```
+$F qapart <n> merge sha=<short-sha tested> --post
+```
+It writes the single `## QA report - round <r> @ <sha>` on the issue (prints
+`REPORT: <url>`) and ends with a `VERIFY:` line - treat that line exactly as
+a QA agent's last line in step 5.
+
+**Later rounds:** reuse the same parts. In each part's worktree
+`git fetch && git checkout --detach origin/<pr-branch>` first, then
+SendMessage (interactive) or a fresh agent (headless) per part: "Round <r>.
+Fix pushed (<sha>). Re-verify per the verify skill's re-verify rules, your
+criteria only." Every part runs again even if all its criteria passed - it
+re-confirms in seconds and the merge needs its rows. When the item reaches a
+terminal state, remove the QA worktrees (`$WT_SH rm <n>-qa-<id>`).
+
 ## 5. React to each result
 
 Read the LAST line of the report.
@@ -267,6 +321,7 @@ Read the LAST line of the report.
 | implementer | `PR: <url>` | `$F set <n> stage=qa pr=<url> branch=<name> round=1`; spawn QA |
 | implementer | `PIPELINE:SKIPPED <r>` | `$F done <n> skipped` + `note=<r>`; relay (open decisions: step 2 gate missed one, say so) |
 | implementer | `PIPELINE:FAILED <r>` | `$F done <n> failed` + `note=<r>`; relay what is red |
+| QA part | `QAPART:<X> <id>` | step 4.5: record it; all parts in -> `qapart merge`, whose `VERIFY:` line goes through this table |
 | QA | `VERIFY:PASS` | `$F set <n> verdict=PASS`; `$F done <n> ready` |
 | QA | `VERIFY:FAIL` | fix round, below |
 | QA | `VERIFY:BLOCKED <r>` | `$F done <n> blocked` + `note=<r>`; relay |
@@ -296,6 +351,7 @@ Read the LAST line of the report.
    pushed sha. If the implementer asks for raw evidence QA has, relay the
    question to QA (`SendMessage(to: <qa_agent>)`) once, then the answer back.
 4. On the implementer's reply with the sha: `$F set <n> stage=qa round=<r+1>`
+   (split QA: rerun every part as step 4.5 "Later rounds" says, then merge)
    and `SendMessage(to: <qa_agent>, "Round <r+1>. Fix pushed to the same
    branch (<sha>), same WT. Re-verify every criterion you failed in round <r>,
    plus any PASS that touches the same code path. End with your verdict

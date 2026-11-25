@@ -21,6 +21,11 @@ rounds left in `$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)`.
 New traps you learn go to that pending directory, never into the PR
 (step 5 of the contract).
 
+With `--part <id>` in your arguments you grade only your part of the
+issue's criteria and write a partial report instead of commenting (verify
+skill, section Part mode); your ports and temp dir come from
+`flowctl.py qapart <N> show <id>`, not from `env`.
+
 With `--realtime` in your arguments, follow the verify skill's Realtime
 section: start the live page first and emit an event at every step, so the
 user can watch the round as it happens.
