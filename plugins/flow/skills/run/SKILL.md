@@ -2,7 +2,7 @@
 name: run
 description: Orchestrate the flow pipeline for one or many items - existing issues (#N), descriptions (fix:/feat:) or a backlog file. Writes specs through flow:spec, gates each issue, schedules implement + QA in parallel without file overlap, runs the fix/QA loop and stops every item at "ready to merge" or with the reason it needs a human. Never merges.
 argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--jobs K] [--headless] [--realtime]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Grep, Glob, Agent, SendMessage, AskUserQuestion
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/qa-live.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Grep, Glob, Agent, SendMessage, AskUserQuestion
 model: opus
 ---
 
@@ -46,10 +46,15 @@ Arguments:
   `$F backlog <file> pending` (`line<TAB>kind<TAB>description`); remember the
   line of each item to mark it at the end.
 - `--jobs K` - maximum items in implement/QA at the same time (default 3).
-- `--realtime` - every QA round opens the live page (verify skill, section
-  Realtime): add `--realtime` to the QA prompt's verify arguments, and on
-  later rounds remind the QA agent to keep emitting events. Ignored with
-  `--headless` (nobody to watch).
+- `--realtime` - the user watches the run as a 3D office: each issue is an
+  agent walking to the sector of its stage. In step 0, run
+  `${CLAUDE_PLUGIN_ROOT}/scripts/qa-live.py run start --open` once and give
+  the user the printed URL. Nothing else changes for you: `flowctl.py`
+  init/set/done/overlap/gate write the office events by themselves. Also add
+  `--realtime` to every QA prompt's verify arguments (each QA round gets its
+  own live page, linked from the office), and on later rounds remind the QA
+  agent to keep emitting events. Never stop the office server at the end; it
+  exits by itself. Ignored with `--headless` (nobody to watch).
 - `--headless` - no user and no notifications (`claude -p`, `pipeline.sh`).
   Changes how stages are spawned (step 4) and what happens at gates (step 2).
 

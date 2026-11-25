@@ -20,6 +20,9 @@ Uso (rodar de qualquer lugar dentro do repo ou de um worktree dele):
   flowctl.py env <N>                      FLOW_PORT_API, FLOW_PORT_WEB, FLOW_PORT_LIVE, FLOW_TMP da issue (formato KEY=valor)
   flowctl.py event <N> <type> [k=v ...]   anexa um evento do QA ao vivo em <tmp>/qa-live.jsonl (sem efeito se --realtime nao estiver ligado)
   flowctl.py event <N> --json '<obj>'     idem, com o objeto JSON inteiro
+
+Com o escritorio ao vivo do /flow:run ligado (qa-live.py run start), init/set/done/
+overlap/gate gravam sozinhos os eventos do run em <dir>/run-live.jsonl.
   flowctl.py done <N> [stage]             estado terminal (default done; ready|blocked|skipped|failed), libera slot e locks
   flowctl.py rm <N>                       apaga o estado da issue
   flowctl.py locked <recurso> [--timeout S] -- <cmd ...>
@@ -168,6 +171,7 @@ def cmd_init(n, pairs):
         data["tmp"] = tmp
         data.update(parse_kv(pairs))
         save(n, data)
+    emit_stage(data)
     print(json.dumps(data, ensure_ascii=False))
 
 
@@ -178,6 +182,7 @@ def cmd_set(n, pairs):
             die(f"issue {n} sem estado - rode init antes")
         data.update(parse_kv(pairs))
         save(n, data)
+    emit_stage(data)
     print(json.dumps(data, ensure_ascii=False))
 
 
@@ -221,6 +226,27 @@ def cmd_env(n):
 
 
 LIVE_FILE = "qa-live.jsonl"
+RUN_LIVE_FILE = "run-live.jsonl"
+
+
+def emit_run(ev):
+    """Evento do escritorio ao vivo do run. No-op sem <dir>/run-live.on."""
+    d = state_dir()
+    if not os.path.exists(os.path.join(d, "run-live.on")):
+        return
+    ev = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), **ev}
+    try:
+        with open(os.path.join(d, RUN_LIVE_FILE), "a", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+            fcntl.flock(fh, fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+def emit_stage(data):
+    emit_run({"type": "stage", "issue": data.get("issue"), "stage": data.get("stage"), "round": data.get("round", 0),
+              "note": data.get("note", ""), "pr": data.get("pr", ""), "verdict": data.get("verdict", "")})
 
 
 def cmd_event(n, args):
@@ -269,6 +295,7 @@ def cmd_done(n, stage="done"):
         data["stage"] = stage
         data["slot"] = None  # portas so servem enquanto o QA roda; init realoca ao retomar
         save(n, data)
+    emit_stage(data)
     # locks ficam em arquivos com flock: o SO solta quando o processo morre,
     # mas um holder registrado desta issue e limpo aqui
     for f in os.listdir(os.path.join(state_dir(), "locks")):
@@ -370,6 +397,8 @@ def cmd_overlap(n):
             hits.append((r["issue"], sorted(common)))
     for issue, common in hits:
         print(f"#{issue}\t{', '.join(common[:8])}{' ...' if len(common) > 8 else ''}")
+    emit_run({"type": "wait", "issue": int(n), "on": [h[0] for h in hits],
+              "files": sorted({f for h in hits for f in h[1]})[:5]})
     sys.exit(1 if hits else 0)
 
 
@@ -442,6 +471,8 @@ def cmd_gate(n):
         print(f"FAIL\t{p}")
     if not problems:
         print("GATE:PASS")
+    emit_run({"type": "gate", "issue": int(n), "result": "FAIL" if problems else "PASS",
+              "decisions": any("decis" in p for p in problems), "problems": problems[:3], "warnings": len(warnings)})
     sys.exit(1 if problems else 0)
 
 
