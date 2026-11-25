@@ -30,6 +30,13 @@ overlap/gate gravam sozinhos os eventos do run em <dir>/run-live.jsonl.
   flowctl.py files <N> <path ...>         registra os arquivos que a issue toca
   flowctl.py overlap <N>                  issues ativas que tocam arquivo em comum com N (exit 1 se houver)
   flowctl.py gate <N>                     confere a issue antes de implementar (exit 1 se reprovar)
+  flowctl.py slice <N> set <id> role=<contract|part> paths=a/,b/ criteria=C1,C2 [brief=...]
+                                          registra uma parte da issue (corte feito pelo orquestrador)
+  flowctl.py slice <N> state <id> <planned|running|done|failed> [k=v ...]
+  flowctl.py slice <N> show <id>          JSON da parte (o implementador le o proprio escopo daqui)
+  flowctl.py slice <N> ls [--json]        partes da issue
+  flowctl.py slice <N> check              partes que disputam o mesmo caminho (exit 1 se houver)
+  flowctl.py slice <N> clear              apaga o corte (volta a um implementador so)
   flowctl.py playbook-dir                 diretorio das armadilhas de QA pendentes
   flowctl.py backlog <arquivo> pending    itens "- [ ] fix:|feat:" pendentes (linha<TAB>tipo<TAB>descricao)
   flowctl.py backlog <arquivo> mark <linha> <x|?|!> <nota>
@@ -211,6 +218,9 @@ def cmd_ls(show_all=False):
             tail = f"{tail} {r['verdict']}".strip()
         if r.get("note"):
             tail = f"{tail} - {r['note']}".strip(" -")
+        if r.get("slices") and r.get("stage") in ("implement", "spec"):
+            sl = r["slices"].values()
+            tail = f"{tail} [partes {sum(1 for x in sl if x.get('state') == 'done')}/{len(r['slices'])}]".strip()
         print(f"{'#' + str(r.get('issue')):>6}  {r.get('stage', '?'):<9} {r.get('round', 0):>3}  {ports:<9}  {tail}")
 
 
@@ -283,6 +293,111 @@ def cmd_event(n, args):
         fcntl.flock(fh, fcntl.LOCK_EX)
         fh.write(line)
         fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+SHARED_HINT = ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "package.json", "pnpm-workspace.yaml",
+               "eslint.config", "tsconfig", "routeTree.gen")
+
+
+def _norm_path(p):
+    p = p.strip().strip("`")
+    p = re.sub(r"(/\*\*.*|/\*.*|\*.*)$", "", p)  # glob -> prefixo
+    return p.rstrip("/")
+
+
+def _covers(a, b):
+    """True se o caminho a contem b (ou sao iguais)."""
+    return a == b or b.startswith(a + "/") or a == ""
+
+
+def cmd_slice(n, args):
+    if not args:
+        die("slice <N> set|state|show|ls|check|clear")
+    action, rest = args[0], args[1:]
+    if action in ("set", "state", "clear"):
+        with _Guard():
+            data = load(n)
+            if data is None:
+                die(f"issue {n} sem estado - rode init antes")
+            slices = data.setdefault("slices", {})
+            if action == "clear":
+                data.pop("slices", None)
+            elif action == "set":
+                if not rest:
+                    die("slice set <id> k=v ...")
+                sid, kv = rest[0], parse_kv(rest[1:])
+                cur = slices.get(sid, {"id": sid, "state": "planned"})
+                for k in ("paths", "criteria"):
+                    if k in kv:
+                        kv[k] = [x.strip() for x in str(kv[k]).split(",") if x.strip()]
+                cur.update(kv)
+                cur.setdefault("role", "part")
+                slices[sid] = cur
+            else:
+                if len(rest) < 2:
+                    die("slice state <id> <planned|running|done|failed> [k=v ...]")
+                sid, st = rest[0], rest[1]
+                if sid not in slices:
+                    die(f"parte {sid} nao existe na issue {n}")
+                if st not in ("planned", "running", "done", "failed"):
+                    die(f"estado invalido: {st}")
+                slices[sid]["state"] = st
+                slices[sid].update(parse_kv(rest[2:]))
+            save(n, data)
+        if action != "clear":
+            sid = rest[0]
+            sl = data["slices"][sid]
+            emit_run({"type": "slice", "issue": int(n), "slice": sid, "role": sl.get("role"), "state": sl.get("state"),
+                      "done": sum(1 for x in data["slices"].values() if x.get("state") == "done"),
+                      "total": len(data["slices"])})
+            print(json.dumps(sl, ensure_ascii=False))
+        else:
+            emit_run({"type": "slice", "issue": int(n), "slice": None, "state": "cleared", "done": 0, "total": 0})
+            print(f"#{n}: corte apagado")
+        return
+    data = load(n)
+    if data is None:
+        die(f"issue {n} sem estado", 1)
+    slices = data.get("slices") or {}
+    if action == "show":
+        sid = rest[0] if rest else die("slice show <id>")
+        if sid not in slices:
+            die(f"parte {sid} nao existe na issue {n}", 1)
+        sl = dict(slices[sid])
+        sl["issue"] = int(n)
+        sl["issue_branch"] = data.get("branch", "")
+        sl["others"] = {k: v.get("paths", []) for k, v in slices.items() if k != sid}
+        sl["shared_requests"] = os.path.join(data.get("tmp") or os.path.join(state_dir(), "tmp", str(n)), "slices", f"{sid}.shared.md")
+        print(json.dumps(sl, ensure_ascii=False, indent=2))
+    elif action == "ls":
+        if "--json" in rest:
+            print(json.dumps(list(slices.values()), ensure_ascii=False, indent=2))
+            return
+        if not slices:
+            print(f"#{n}: sem corte (um implementador)")
+            return
+        for sl in slices.values():
+            print(f"{sl['id']:<6} {sl.get('role', 'part'):<8} {sl.get('state', '?'):<8} "
+                  f"{','.join(sl.get('criteria', [])) or '-':<24} {', '.join(sl.get('paths', []))}")
+    elif action == "check":
+        parts = [(k, [_norm_path(p) for p in v.get("paths", [])]) for k, v in slices.items()]
+        bad = []
+        for i, (a, pa) in enumerate(parts):
+            for b, pb in parts[i + 1:]:
+                for x in pa:
+                    for y in pb:
+                        if _covers(x, y) or _covers(y, x):
+                            bad.append(f"{a} x {b}\t{x} <-> {y}")
+            for x in pa:
+                if any(h in x.split("/")[-1] for h in SHARED_HINT):
+                    bad.append(f"{a}\t{x} e arquivo compartilhado: fica com o integrador")
+        for l in bad:
+            print(l)
+        if not bad:
+            print(f"SLICE:OK {len(parts)} parte(s)")
+        sys.exit(1 if bad else 0)
+    else:
+        die(f"acao desconhecida: slice {action}")
 
 
 def cmd_done(n, stage="done"):
@@ -522,6 +637,8 @@ def main(argv):
         cmd_ls("--all" in args)
     elif cmd == "env":
         cmd_env(need(0))
+    elif cmd == "slice":
+        cmd_slice(need(0), args[1:])
     elif cmd == "event":
         cmd_event(need(0), args[1:])
     elif cmd == "done":

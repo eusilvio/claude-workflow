@@ -267,6 +267,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     if (d.progress) it.progress = d.progress;
     if (d.qa) it.qa = d.qa;
     if (d.live !== undefined) it.live = d.live;
+    if (d.parts !== undefined) it.parts = d.parts;
     if (it.stage === "done") { it.leaving = true; freeSlot(it); it.sector = null; if (it.a) { const p = it.a.g.position; it.path = (p.z > 0.6) ? [[DOOR[0], DOOR[1]]] : [[p.x, 0.6], [DOOR[0], 0.6], [DOOR[0], DOOR[1]]]; } else removeItem(it); return; }
     if (prev !== it.stage) { it.waitOn = []; if (it.stage !== "queued") it.user = false; }
     setSector(it, SECTOR_OF[it.stage] || "gate", instant);
@@ -312,6 +313,15 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         break;
       }
       case "meta": { const it = ensure(ev.issue, false); it.title = ev.title || it.title; break; }
+      case "slice": {
+        const it = ensure(ev.issue, false);
+        if (ev.state === "cleared") { it.parts = null; log(`#${ev.issue} sem corte: um implementador`, "dim"); break; }
+        it.parts = { done: ev.done, total: ev.total };
+        const role = ev.role === "contract" ? "contrato" : "parte";
+        const txt = { planned: "planejada", running: "começou", done: "pronta", failed: "falhou" }[ev.state] || ev.state;
+        log(`#${ev.issue} ${role} ${ev.slice} ${txt} · ${ev.done}/${ev.total}`, ev.state === "failed" ? "bad" : ev.state === "done" ? "ok" : "dim");
+        break;
+      }
     }
     renderBoard(); renderDetail();
   }
@@ -353,6 +363,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     d.innerHTML = `<div class="head"><span class="num">#${it.n}</span><span class="st ${k}">${LABEL[k] || k}</span></div><div class="ttl"></div>
       <dl><dt>situação</dt><dd class="nt"></dd><dt>PR</dt><dd class="pr">—</dd><dt>rodada QA</dt><dd>${it.round || "—"}</dd>
       <dt>worktree</dt><dd>${p ? `${p.commits} commits · ${p.files} arquivos` : "—"}</dd>
+      <dt>partes</dt><dd>${it.parts && it.parts.total ? `${it.parts.done} de ${it.parts.total} prontas` : "um implementador"}</dd>
       <dt>QA</dt><dd>${q ? `${q.pass} PASS · ${q.fail} FAIL · ${q.unverified} UNV${q.running ? " · testando " + q.running : ""}` : "—"}</dd></dl>
       <div class="qa-mini">${cells.map(s => `<span class="${s}"></span>`).join("")}</div>
       ${it.live ? `<a class="btn open" target="_blank" rel="noopener">Abrir QA ao vivo</a>` : `<button class="open" type="button" disabled>QA ao vivo desligado</button>`}`;
@@ -371,7 +382,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     const p = it.progress, q = it.qa;
     return ({
       queued: ["na fila", "#8d97b3"], spec: ["escrevendo a spec", "#c4cbe0"],
-      implement: [p ? `programando · ${p.commits}c ${p.files}a` : "programando", "#f0a183"],
+      implement: [it.parts && it.parts.total ? `equipe · ${it.parts.done}/${it.parts.total} partes` : p ? `programando · ${p.commits}c ${p.files}a` : "programando", "#f0a183"],
       qa: [q && q.total ? `testando · ${q.pass + q.fail + q.unverified}/${q.total}` : `testando · rodada ${it.round}`, "#9cc8ff"],
       fix: [`corrigindo · rodada ${it.round}`, "#f2c14e"], ready: ["pronto p/ merge", "#4fd18b"],
       blocked: ["bloqueado", "#ff6470"], failed: ["falhou", "#ff6470"], skipped: ["pulado", "#ff6470"],

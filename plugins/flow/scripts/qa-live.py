@@ -311,7 +311,9 @@ def serve_run():
         n = r.get("issue")
         return {"issue": n, "stage": r.get("stage"), "round": r.get("round", 0), "note": r.get("note", ""),
                 "pr": r.get("pr", ""), "verdict": r.get("verdict", ""), "title": titles.get(n, ""),
-                "progress": progress.get(n), "qa": qa.get(n), "live": live_url(r)}
+                "progress": progress.get(n), "qa": qa.get(n), "live": live_url(r),
+                "parts": ({"done": sum(1 for x in r["slices"].values() if x.get("state") == "done"),
+                           "total": len(r["slices"])} if r.get("slices") else None)}
 
     def snapshot():
         with lock:

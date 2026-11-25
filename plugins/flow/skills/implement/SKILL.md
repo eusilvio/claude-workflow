@@ -1,7 +1,7 @@
 ---
 name: implement
 description: Read a GitHub issue and implement it - bug or feature. Runs lint/typecheck/tests scoped to the diff, opens the PR with Closes #N. With --agent, chains QA as a background subagent in its own worktree and loops on FAIL.
-argument-hint: <issue-number> [--auto] [--agent] [--here]
+argument-hint: <issue-number> [--auto] [--agent] [--here] [--contract | --slice <id> | --integrate]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), AskUserQuestion
 model: sonnet
 ---
@@ -31,6 +31,58 @@ merge". Everything below is the stage contract the implementer follows.
 
 In a worktree, every shell command runs there (`cd "$WT" && ...`) and every
 Read/Edit/Write uses an absolute path under it.
+
+## Slice modes (`--contract`, `--slice <id>`, `--integrate`)
+
+Only `/flow:run` passes these, always with `--auto`, when it split a large
+issue among several implementers. Without them, skip this section. The issue
+was already gated by the orchestrator: do not re-run step 2's gate, and never
+reopen how the orchestrator cut the work. Read the issue in full anyway - your
+slice only makes sense inside it.
+
+**Your scope comes from flowctl, not from your judgment:**
+`F=${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py; $F slice N show <id>` prints
+`paths` (what you own), `criteria` (what you must make true), `brief`,
+`issue_branch`, `others` (paths other implementers own right now) and
+`shared_requests` (a file path).
+
+- **`--contract`** (slice `p0`, runs alone, first): write only what the other
+  slices consume - types, schemas, protocol, public signatures, stub exports
+  that compile. No behavior. In the issue worktree, on `issue_branch`
+  (`git checkout -B <issue_branch>`). Typecheck must pass. Commit, push the
+  branch, and end with the exact line `CONTRACT:DONE <issue_branch> <sha>`.
+- **`--slice <id>`** (several run at the same time): implement your `paths`
+  until your `criteria` hold, with their tests. In your own worktree, on a
+  new branch `<issue_branch>--<id>`.
+  - **Never edit outside your `paths`.** A file another slice owns is theirs
+    even if the fix there looks like one line - write what you need in
+    `shared_requests` instead.
+  - **Shared files are the integrator's:** lockfile, `package.json`,
+    workspace/lint/ts config, generated files, i18n dictionaries, barrel
+    `index.ts` files outside your paths. Append to `shared_requests` the exact
+    change (a small unified diff or "add key X = '...' to file Y"), never
+    edit them. A dependency you need goes there as `add <pkg>@<range> to
+    <package>/package.json`; until the integration, import it anyway and
+    accept the typecheck error on that import only.
+  - Step 4 (self-review) and step 5 (checks scoped to your paths) apply;
+    steps 6 and 7 do not (no decision comment, no PR). Commit, push the
+    branch, end with the exact line `SLICE:DONE <branch> <sha>`.
+- **`--integrate`** (after every slice is done): in the issue worktree, on
+  `issue_branch`. `git fetch origin` and merge every slice branch from
+  `$F slice N ls --json` (state `done`, field `branch`), in order. Resolve
+  conflicts by reading both sides against the issue - a conflict means two
+  slices touched a shared seam, so fix the seam, do not drop either side.
+  Apply every `shared_requests` file of every slice
+  (`<FLOW_TMP>/slices/*.shared.md`), install, then run the rest of this
+  skill from step 4 with checks **escalated to the full suite** (the diff is
+  the whole issue), step 6 and step 7: one PR with `Closes #N`, ending with
+  `PR: <url>`. After the PR is open, delete the slice branches on the remote
+  (`git push origin --delete <branch>` for each). Later QA rounds come to
+  you: fix on the issue branch like any implementer.
+
+A slice that cannot finish ends with `PIPELINE:FAILED <reason>` naming what
+is missing (for example a contract type the slice needed and `p0` did not
+provide) - the orchestrator decides, you do not widen your scope.
 
 Resolve GitHub issue: #N
 
