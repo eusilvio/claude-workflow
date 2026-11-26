@@ -1,8 +1,8 @@
 ---
 name: run
-description: Orchestrate the flow pipeline for one or many items - existing issues (#N), descriptions (fix:/feat:) or a backlog file. Writes specs through flow:spec, gates each issue, schedules implement + QA in parallel without file overlap, runs the fix/QA loop and stops every item at "ready to merge" or with the reason it needs a human. Never merges.
-argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--jobs K] [--parts P] [--no-slice] [--auto] [--headless] [--realtime]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/qa-live.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Grep, Glob, Agent, SendMessage, AskUserQuestion
+description: Orchestrate the flow pipeline for one or many items - existing issues (#N), descriptions (fix:/feat:) or a backlog file. Writes specs through flow:spec, gates each issue, schedules implement + QA in parallel without file overlap, runs the fix/QA loop and stops every item at "ready to merge" or with the reason it needs a human. With --merge, squash-merges each item whose QA passed clean and removes its worktrees.
+argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--jobs K] [--parts P] [--no-slice] [--auto] [--merge] [--headless] [--realtime]
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/live.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Grep, Glob, Agent, SendMessage, AskUserQuestion, Skill
 model: opus
 ---
 
@@ -24,8 +24,9 @@ restart and every stage reads the same values. Call it for every state change.
 
 ## Rules that never bend
 
-- **Never merge, never push to the default branch, never close an issue.**
-  The chain ends at `ready`. `/flow:merge` is the human's.
+- **Never merge, never push to the default branch, never close an issue** -
+  except through `$F merge`, and only when the user passed `--merge` (step
+  5.5). Without it the chain ends at `ready`; `/flow:merge` is the human's.
 - **Never do a stage's work yourself.** Not even "a quick fix" between QA
   rounds: the implementer fixes, QA grades. The separation is the product.
 - **Never infer a verdict from prose.** Only the last line of a stage's
@@ -50,14 +51,17 @@ Arguments:
   when you split it (default 4; step 3.5). `--no-slice` - never split, neither
   the implementation nor the QA: one agent per stage, as before.
 - `--realtime` - the user watches the run as a 3D office: each issue is an
-  agent walking to the sector of its stage. In step 0, run
-  `${CLAUDE_PLUGIN_ROOT}/scripts/qa-live.py run start --open` once and give
-  the user the printed URL. Nothing else changes for you: `flowctl.py`
-  init/set/done/overlap/gate write the office events by themselves. Also add
-  `--realtime` to every QA prompt's verify arguments (each QA round gets its
-  own live page, linked from the office), and on later rounds remind the QA
-  agent to keep emitting events. Never stop the office server at the end; it
-  exits by itself. Ignored with `--headless` (nobody to watch).
+  agent walking to the sector of its stage, one small agent per part, and a
+  waiting room for agents not yet started. In step 0, run
+  `${CLAUDE_PLUGIN_ROOT}/scripts/live.py start --open` once and give the user
+  the printed URL. Nothing else changes for you: `flowctl.py` writes the
+  office events by itself. When the run ends (step 8), stop it:
+  `${CLAUDE_PLUGIN_ROOT}/scripts/live.py stop`. Ignored with `--headless`.
+- `--merge` - the user wants every item whose QA passed clean merged into its
+  base without asking: step 5.5. Clean means CI green, the last QA report
+  PASS on the PR head with no `UNVERIFIED` row, your diff review without a
+  critical finding, and no conflict. Anything short of that stops the item at
+  `ready` with the reason, exactly as without the flag.
 - `--auto` - the user accepts your recommendations: **never call
   `AskUserQuestion`**. At every point where you would ask (open decisions at
   the gate, a criterion that cannot be fixed in code, spec-suspect, anything
@@ -337,7 +341,7 @@ part gets its own worktree of the PR branch:
 WT_Q=$($WT_SH add <n>-qa-<id> <pr-branch>)       # no shared env; int: the issue WT
 $F qapart <n> state <id> running wt=$WT_Q
 Agent(subagent_type: "flow:qa", description: "QA #<n> <id>",
-      prompt: "Arguments for the verify skill: `<n> --auto --part <id>` [--realtime]. WT=<WT_Q>. PR: <url>, branch <name>.")
+      prompt: "Arguments for the verify skill: `<n> --auto --part <id>`. WT=<WT_Q>. PR: <url>, branch <name>.")
 ```
 All parts in ONE message. Record `agent=<id>` with `$F qapart <n> state`.
 On `QAPART:<X> <id>`: `$F qapart <n> state <id> done` (`blocked
@@ -373,7 +377,7 @@ Read the LAST line of the report.
 | implementer | `PIPELINE:SKIPPED <r>` | `$F done <n> skipped` + `note=<r>`; relay (open decisions: step 2 gate missed one, say so) |
 | implementer | `PIPELINE:FAILED <r>` | `$F done <n> failed` + `note=<r>`; relay what is red |
 | QA part | `QAPART:<X> <id>` | step 4.5: record it; all parts in -> `qapart merge`, whose `VERIFY:` line goes through this table |
-| QA | `VERIFY:PASS` | `$F set <n> verdict=PASS`; `$F done <n> ready` |
+| QA | `VERIFY:PASS` | `$F set <n> verdict=PASS`; with `--merge` step 5.5, else `$F done <n> ready` |
 | QA | `VERIFY:FAIL` | fix round, below |
 | QA | `VERIFY:BLOCKED <r>` | `$F done <n> blocked` + `note=<r>`; relay |
 | any | `ASK: <question>` | the bridge, below - not a verdict; the stage resumes after the answer |
@@ -440,6 +444,40 @@ one (`$F backlog <file> mark <line> <x|?|!> "<#n, pr-url or reason>"` -
 `x` ready, `?` skipped/blocked, `!` failed), then go back to step 3: a slot
 or a file just freed up.
 
+## 5.5 Merge (`--merge` only)
+
+The user asked for it in the command, so this is their consent; it covers
+only items that pass every gate below. One merge at a time, in the order the
+items reached PASS.
+
+1. **Review the diff yourself** (`gh pr diff <pr>`), the `/flow:merge` step
+   3b bar: secrets or credentials, destructive migrations, auth or permission
+   checks removed, dependencies added without need, changed lines that trace
+   to no criterion. Critical finding -> it is a fix round (step 5, with the
+   finding verbatim as the "FAIL row"), not a merge. Minor -> note it for the
+   final report.
+2. `$F merge <n>`. It re-checks CI, the QA report (PASS, no `UNVERIFIED`, on
+   the PR head sha) and conflicts, then squash-merges, deletes the branch,
+   removes **every worktree of the item** (`<n>`, `<n>-*`: parts, QA parts,
+   the QA environment), deletes the local branches, fast-forwards the base in
+   the main checkout without switching branches, closes the issue if GitHub
+   did not, and marks the item `done`. Its last line:
+
+| Line | Do |
+|---|---|
+| `MERGE:DONE <url> <sha>` | merged. Run the `flow:learn` skill as `/flow:merge` step 6 decides (`--playbook --auto` when traps are pending; `--from <n> --auto` only on a signal). Then **re-check the other items** (below). |
+| `MERGE:WAIT ci-pending` | `$F set <n> note="merge: CI rodando"`; start `gh pr checks <pr> --watch` with `run_in_background: true` (headless: in the foreground) and run `$F merge <n>` again when it exits. |
+| `MERGE:BEHIND` / `MERGE:CONFLICT` | `gh pr update-branch <pr>` (BEHIND); a conflict, or an update that fails, goes to the implementer by SendMessage ("merge main into the branch and resolve; push"). Then `$F qa-env <n> rebuild` and a QA round on what the base change touched; PASS comes back here. |
+| `MERGE:BLOCKED <reason>` | `$F set <n> note="merge bloqueado: <reason>"`; `$F done <n> ready`. `unverified` and `qa-*` need the user; `qa-desatualizado` means commits landed after QA: one QA round on the delta, then back here. |
+| `MERGE:FAILED <reason>` | `$F set <n> note="merge falhou: <reason>"`; `$F done <n> ready`; relay. |
+
+**Re-check after each merge.** The base moved. For every other item already
+`ready` or waiting here: `gh pr view <pr> --json mergeable,mergeStateStatus,files`.
+Conflict -> implementer resolves, as above. The merged commit touches files
+of its PR (`git diff --name-only <merged-sha>^ <merged-sha>` against its
+files) -> `gh pr update-branch`, `$F qa-env <n> rebuild`, one QA round before
+its merge: its PASS was given on the old base. Otherwise it merges as is.
+
 ## 6. Restarting a stage from a previous session
 
 First try the recorded agents (`$F agents <n>`): a `SendMessage` that works
@@ -469,6 +507,10 @@ user come first.
 
 ## 8. Final report (nothing queued, nothing running)
 
+With `--realtime`, stop the office first: `${CLAUDE_PLUGIN_ROOT}/scripts/live.py stop`.
+
+- **Merged** (only with `--merge`): `#<n>` - PR URL - merge sha - QA rounds -
+  minor review findings - worktrees removed.
 - **Ready to merge**: `#<n>` - PR URL - QA rounds - every `UNVERIFIED`
   criterion (the user accepts those at merge, so they must see them) - the
   literal next command `/flow:merge <pr-number>`.
@@ -479,7 +521,8 @@ user come first.
   reverse any of them before `/flow:merge`.
 - **Failed**: each with what is red and where the log is.
 - Specs that never became issues, with the reason.
-- Worktrees left behind (`$WT_SH ls`): ready items keep theirs (issue WT and
+- Worktrees left behind (`$WT_SH ls`): merged items must have none (`$F merge`
+  removes them; list any that remain); ready items keep theirs (issue WT and
   QA part WTs) until `/flow:merge`; blocked ones stay for the rerun.
 - Agents: every implementer and QA of a ready item is still alive in THIS
   session, and `/flow:merge` here sends them one more round if its gate finds

@@ -144,5 +144,7 @@ and pastes it verbatim into the QA's re-verify message; QA answers every
 
 The chain stops at `VERIFY:PASS`. It does NOT merge, does not push to the
 default branch and does not close issues; a PreToolUse hook enforces all
-three for subagents. Merging is the one irreversible step, and `/flow:merge`
-demands a human.
+three for subagents (and `flowctl.py merge`). Merging is the one
+irreversible step and belongs to a human: `/flow:merge`, or `/flow:run
+--merge` when the user put that flag in the command - then the orchestrator,
+never a stage, merges only items that pass every gate (`run` step 5.5).

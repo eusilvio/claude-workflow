@@ -101,6 +101,12 @@ class GuardBash(unittest.TestCase):
         self.assertFalse(self.main_("gh pr merge 12 --squash"))
         self.assertFalse(self.sub("gh pr view 12 --json state"))
 
+    def test_subagent_flowctl_merge(self):
+        self.assertTrue(self.sub("/x/scripts/flowctl.py merge 7"))
+        self.assertTrue(self.sub("python3 /x/scripts/flowctl.py merge 7 pr=3"))
+        self.assertFalse(self.main_("/x/scripts/flowctl.py merge 7"))
+        self.assertFalse(self.sub("/x/scripts/flowctl.py qapart 7 merge sha=abc"))
+
     def test_subagent_issue_close(self):
         self.assertTrue(self.sub("gh issue close 5"))
         self.assertTrue(self.sub("gh api -X PATCH repos/o/r/issues/5 -f state=closed"))

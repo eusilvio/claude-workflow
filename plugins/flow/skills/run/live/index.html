@@ -362,7 +362,6 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     if (d.title) it.title = d.title;
     if (d.progress) it.progress = d.progress;
     if (d.qa) it.qa = d.qa;
-    if (d.live !== undefined) it.live = d.live;
     if (d.parts !== undefined) it.parts = d.parts;
     if (Array.isArray(d.slices)) it.slices = Object.fromEntries(d.slices.map(x => [x.id, x]));
     if (Array.isArray(d.qaparts)) it.qaparts = Object.fromEntries(d.qaparts.map(x => [x.id, x]));
@@ -492,13 +491,12 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
       <dt>equipe</dt><dd class="crew">—</dd>
       <dt>QA</dt><dd>${q ? `${q.pass} PASS · ${q.fail} FAIL · ${q.unverified} UNV${q.running ? " · testando " + q.running : ""}` : "—"}</dd></dl>
       <div class="qa-mini">${cells.map(s => `<span class="${s}"></span>`).join("")}</div>
-      ${it.live ? `<a class="btn open" target="_blank" rel="noopener">Abrir QA ao vivo</a>` : `<button class="open" type="button" disabled>QA ao vivo desligado</button>`}`;
+`;
     const crewTxt = [...Object.values(it.slices).map(x => `${x.id} ${CREW_TXT.impl[x.state] || x.state}`), ...Object.values(it.qaparts).map(x => `${x.id} ${CREW_TXT.qa[x.state] || x.state}`)].join(" · ");
     const waitTxt = [...it.crew.values()].filter(m => m.inLobby).map(m => `${m.id} ${m.ghost ? m.wait : "aguarda a vez"}`).join(" · ");
     d.querySelector(".crew").textContent = [crewTxt, waitTxt && "na espera: " + waitTxt].filter(Boolean).join(" · ") || "—";
     d.querySelector(".ttl").textContent = it.title; d.querySelector(".nt").textContent = noteOf(it) || "—";
     if (/^https:\/\/github\.com\//.test(it.pr)) { const a = document.createElement("a"); a.href = it.pr; a.target = "_blank"; a.rel = "noopener"; a.textContent = it.pr.replace(/^https:\/\/github\.com\//, ""); const dd = d.querySelector(".pr"); dd.textContent = ""; dd.appendChild(a); }
-    if (it.live && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(it.live)) d.querySelector("a.open").href = it.live;
   }
 
   // ---------------------------------------------------------------- interacao e laco

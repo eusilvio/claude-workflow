@@ -8,8 +8,9 @@
 3. Dentro de um subagente: nunca merge de PR (gh pr merge, gh api .../merge,
    mutation mergePullRequest), nunca push na branch default (inclusive
    `git push` sem refspec ou com HEAD estando na default) e nunca fechar
-   issue. Merge e o unico passo irreversivel do fluxo e pertence a sessao
-   principal (/flow:merge pede confirmacao humana).
+   issue, nem `flowctl.py merge`. Merge e o unico passo irreversivel do fluxo
+   e pertence a sessao principal (/flow:merge, ou /flow:run --merge quando o
+   usuario pediu o merge no comando).
 
 "Branch default" = main, master e o HEAD do origin do repo do cwd.
 Le o JSON do hook em stdin. Sem campo esperado -> nao interfere.
@@ -168,6 +169,12 @@ def main():
             if in_subagent and to_default:
                 deny("Subagente nao faz push na branch default. Entregue ate o PR aberto e termine com "
                      "a linha `PR: <url>`; o merge e feito pela sessao principal via /flow:merge.")
+
+        if in_subagent and toks[0].endswith("flowctl.py") or (in_subagent and toks[0] in ("python3", "python") and len(toks) > 1 and toks[1].endswith("flowctl.py")):
+            rest = toks[1:] if toks[0].endswith("flowctl.py") else toks[2:]
+            if rest[:1] == ["merge"]:
+                deny("Subagente nao faz merge (flowctl merge e do orquestrador com /flow:run --merge). "
+                     "Entregue ate o PR aberto e termine com a linha `PR: <url>`.")
 
         if in_subagent and toks[0] == "gh":
             joined = " ".join(toks)

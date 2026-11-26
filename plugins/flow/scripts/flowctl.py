@@ -17,11 +17,9 @@ Uso (rodar de qualquer lugar dentro do repo ou de um worktree dele):
   flowctl.py set <N> k=v [k=v ...]        atualiza campos (stage, round, pr, branch, wt, impl_agent, qa_agent, verdict, note)
   flowctl.py get <N> [campo]              JSON do estado (ou so um campo)
   flowctl.py ls [--all]                   quadro das issues (ativas; --all inclui encerradas)
-  flowctl.py env <N>                      FLOW_PORT_API, FLOW_PORT_WEB, FLOW_PORT_LIVE, FLOW_TMP da issue (formato KEY=valor)
-  flowctl.py event <N> <type> [k=v ...]   anexa um evento do QA ao vivo em <tmp>/qa-live.jsonl (sem efeito se --realtime nao estiver ligado)
-  flowctl.py event <N> --json '<obj>'     idem, com o objeto JSON inteiro
+  flowctl.py env <N>                      FLOW_PORT_API, FLOW_PORT_WEB, FLOW_TMP da issue (formato KEY=valor)
 
-Com o escritorio ao vivo do /flow:run ligado (qa-live.py run start), init/set/done/
+Com o escritorio ao vivo do /flow:run ligado (live.py start), init/set/done/
 overlap/gate gravam sozinhos os eventos do run em <dir>/run-live.jsonl.
   flowctl.py done <N> [stage]             estado terminal (default done; ready|blocked|skipped|failed), libera slot e locks
   flowctl.py rm <N>                       apaga o estado da issue
@@ -56,6 +54,13 @@ overlap/gate gravam sozinhos os eventos do run em <dir>/run-live.jsonl.
   flowctl.py qa-env <N> rebuild [sha=]    traz o commit novo do PR e refaz build/servidor (rodada de correcao)
   flowctl.py qa-env <N> show | down       variaveis do ambiente / derruba tudo e remove o worktree
   flowctl.py qa-env recipe                caminho da receita do repo (exit 1 se o repo nao tem)
+  flowctl.py merge <N> [pr=<n>] [--dry-run]
+                                          so com /flow:run --merge: confere CI, QA (PASS, sem UNVERIFIED, no sha do
+                                          head) e conflito; faz o squash merge, apaga a branch, remove TODOS os
+                                          worktrees da issue (<N>, <N>-*, ambiente de QA), atualiza a base no checkout
+                                          principal sem trocar de branch e encerra a issue. Ultima linha:
+                                          MERGE:DONE <url> | MERGE:WAIT ci-pending | MERGE:BEHIND | MERGE:CONFLICT |
+                                          MERGE:BLOCKED <motivo> | MERGE:FAILED <motivo> (exit 0 so em DONE/READY)
   flowctl.py playbook-dir                 diretorio das armadilhas de QA pendentes
   flowctl.py backlog <arquivo> pending    itens "- [ ] fix:|feat:" pendentes (linha<TAB>tipo<TAB>descricao)
   flowctl.py backlog <arquivo> mark <linha> <x|?|!> <nota>
@@ -250,11 +255,9 @@ def cmd_env(n):
     slot = data["slot"]
     print(f"FLOW_PORT_API={PORT_BASE + slot * PORT_STEP + 1}")
     print(f"FLOW_PORT_WEB={PORT_BASE + slot * PORT_STEP + 2}")
-    print(f"FLOW_PORT_LIVE={PORT_BASE + slot * PORT_STEP + 3}")
     print(f"FLOW_TMP={data['tmp']}")
 
 
-LIVE_FILE = "qa-live.jsonl"
 RUN_LIVE_FILE = "run-live.jsonl"
 
 
@@ -276,46 +279,6 @@ def emit_run(ev):
 def emit_stage(data):
     emit_run({"type": "stage", "issue": data.get("issue"), "stage": data.get("stage"), "round": data.get("round", 0),
               "note": data.get("note", ""), "pr": data.get("pr", ""), "verdict": data.get("verdict", "")})
-
-
-def cmd_event(n, args):
-    """Evento do QA ao vivo. So grava quando o qa-live.py da issue esta ligado
-    (marcador <tmp>/qa-live.on); sem ele e um no-op silencioso, para o QA poder
-    emitir sempre sem saber se alguem esta assistindo."""
-    data = load(n)
-    if data is None or not data.get("tmp"):
-        return
-    tmp = data["tmp"]
-    if not os.path.exists(os.path.join(tmp, "qa-live.on")):
-        return
-    if args and args[0] == "--json":
-        if len(args) < 2:
-            die("event --json precisa do objeto")
-        try:
-            ev = json.loads(args[1])
-        except ValueError as e:
-            die(f"JSON invalido: {e}")
-        if not isinstance(ev, dict) or "type" not in ev:
-            die("evento precisa ser objeto com 'type'")
-    else:
-        if not args:
-            die("event precisa do tipo (stage|cmd|log|criterion|verdict)")
-        ev = {"type": args[0]}
-        for p in args[1:]:
-            if "=" not in p:
-                die(f"esperava chave=valor, recebi '{p}'")
-            k, v = p.split("=", 1)
-            ev[k] = v
-    ev = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), **ev}
-    line = json.dumps(ev, ensure_ascii=False) + "\n"
-    with open(os.path.join(tmp, LIVE_FILE), "a", encoding="utf-8") as fh:
-        fcntl.flock(fh, fcntl.LOCK_EX)
-        fh.write(line)
-        fcntl.flock(fh, fcntl.LOCK_UN)
-
-
-SHARED_HINT = ("pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lock", "package.json", "pnpm-workspace.yaml",
-               "eslint.config", "tsconfig", "routeTree.gen")
 
 
 def _norm_path(p):
@@ -860,6 +823,166 @@ def cmd_talk(n, args):
         print(f"ok ({kind} {frm} -> {to}, round {rnd})")
 
 
+CI_BAD = {"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
+CI_WAIT = {"PENDING", "QUEUED", "IN_PROGRESS", "EXPECTED", "WAITING", "REQUESTED"}
+
+
+def _gh_json(*args):
+    r = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        return None, r.stderr.strip()
+    try:
+        return json.loads(r.stdout or "null"), ""
+    except ValueError:
+        return None, "json invalido do gh"
+
+
+def _merge_out(line, code):
+    print(line)
+    sys.exit(code)
+
+
+def _ci_state(rollup):
+    bad, wait = [], []
+    for c in rollup or []:
+        name = c.get("name") or c.get("context") or "?"
+        concl = (c.get("conclusion") or "").upper()
+        st = (c.get("status") or c.get("state") or "").upper()
+        if concl in CI_BAD or st in ("FAILURE", "ERROR"):
+            bad.append(name)
+        elif (not concl and st and st != "COMPLETED") or st in CI_WAIT:
+            wait.append(name)
+    return bad, wait
+
+
+def _last_qa_report(n):
+    data, err = _gh_json("issue", "view", str(n), "--json", "comments,state")
+    if data is None:
+        return None, None, err
+    reps = [c.get("body") or "" for c in data.get("comments") or [] if (c.get("body") or "").startswith("## QA report")]
+    return (reps[-1] if reps else ""), data.get("state"), ""
+
+
+def _issue_worktrees(n):
+    """Worktrees do pipeline desta issue: <base>/<repo>-wt/<N> e <N>-* (partes, QA, ambiente)."""
+    root = main_root()
+    base_dir = os.path.join(os.path.dirname(root), os.path.basename(root) + "-wt")
+    out = []
+    for line in git("worktree", "list", "--porcelain").stdout.splitlines():
+        if line.startswith("worktree "):
+            path = line[len("worktree "):]
+            name = os.path.basename(path)
+            if os.path.dirname(path) == base_dir and (name == str(n) or name.startswith(f"{n}-")):
+                out.append(path)
+    return out
+
+
+def _update_base(base, head):
+    root = main_root()
+    cur = git("branch", "--show-current", cwd=root).stdout.strip()
+    dirty = [l for l in git("status", "--porcelain", "--untracked-files=no", cwd=root).stdout.splitlines() if l.strip()]
+    if cur == base:
+        r = git("pull", "-q", "--ff-only", "origin", base, cwd=root)
+        return f"checkout principal em {base}: " + ("atualizado" if r.returncode == 0 else "NAO atualizado (" + r.stderr.strip()[:120] + ")")
+    if cur == head:
+        if dirty:
+            return f"checkout principal esta em {head} com mudancas: nao troquei de branch"
+        r = git("checkout", "-q", base, cwd=root)
+        r2 = git("pull", "-q", "--ff-only", "origin", base, cwd=root) if r.returncode == 0 else r
+        return f"checkout principal voltou para {base}" + ("" if r2.returncode == 0 else " (pull falhou)")
+    r = git("fetch", "-q", "origin", f"{base}:{base}", cwd=root)
+    return f"checkout principal segue em {cur or '(detached)'}; {base} local " + ("atualizada" if r.returncode == 0 else "nao atualizada")
+
+
+def cmd_merge(n, args):
+    kv = parse_kv([a for a in args if "=" in a])
+    dry = "--dry-run" in args
+    data = load(n)
+    if data is None:
+        die(f"issue {n} sem estado", 1)
+    pr = str(kv.get("pr") or data.get("pr") or "")
+    m = re.search(r"(\d+)\s*$", pr.rstrip("/"))
+    if not m:
+        _merge_out("MERGE:BLOCKED sem-pr", 1)
+    pr = m.group(1)
+    info, err = _gh_json("pr", "view", pr, "--json",
+                         "number,state,url,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,statusCheckRollup,isCrossRepository")
+    if info is None:
+        _merge_out(f"MERGE:FAILED gh: {err[:160]}", 1)
+    head, base = info["headRefName"], info["baseRefName"]
+    if info["state"] == "CLOSED":
+        _merge_out("MERGE:BLOCKED pr-fechado-sem-merge", 1)
+    if info["state"] != "MERGED":
+        bad, wait = _ci_state(info.get("statusCheckRollup"))
+        if bad:
+            _merge_out(f"MERGE:BLOCKED ci-vermelha {','.join(bad)[:160]}", 1)
+        if wait:
+            _merge_out(f"MERGE:WAIT ci-pending {','.join(wait)[:160]}", 3)
+        report, _, err = _last_qa_report(n)
+        if report is None:
+            _merge_out(f"MERGE:FAILED gh: {err[:160]}", 1)
+        if not report:
+            _merge_out("MERGE:BLOCKED sem-qa-report", 1)
+        vm = re.search(r"\*\*Verdict:\s*(PASS|FAIL|BLOCKED)", report)
+        if not vm or vm.group(1) != "PASS":
+            _merge_out(f"MERGE:BLOCKED qa-{(vm.group(1) if vm else 'sem-veredito').lower()}", 1)
+        unv = [r for r in report.splitlines() if re.match(r"^\|.*\|\s*UNVERIFIED\s*\|", r)]
+        if unv:
+            ids = [re.sub(r"^\|\s*", "", u).split(" ")[0] for u in unv]
+            _merge_out(f"MERGE:BLOCKED unverified {','.join(ids)[:160]}", 1)
+        sm = re.search(r"^## QA report[^\n]*@\s*([0-9a-f]{7,40})", report, re.M)
+        if not sm or not info["headRefOid"].startswith(sm.group(1)[:7]):
+            _merge_out(f"MERGE:BLOCKED qa-desatualizado head {info['headRefOid'][:7]} != qa {sm.group(1)[:7] if sm else '?'}", 1)
+        if info.get("mergeable") == "CONFLICTING":
+            _merge_out("MERGE:CONFLICT", 1)
+        if info.get("mergeStateStatus") == "BEHIND":
+            _merge_out("MERGE:BEHIND", 1)
+        if dry:
+            _merge_out(f"MERGE:READY {info['url']}", 0)
+        r = subprocess.run(["gh", "pr", "merge", pr, "--squash", "--delete-branch"], capture_output=True, text=True)
+        if r.returncode != 0:
+            again, _ = _gh_json("pr", "view", pr, "--json", "state")
+            if not again or again.get("state") != "MERGED":
+                _merge_out(f"MERGE:FAILED {(r.stderr or r.stdout).strip()[:200]}", 1)
+    # limpeza: ambiente de QA, todos os worktrees da issue, branches locais
+    if (data.get("qa_env") or {}).get("state") in ("up", "starting", "failed"):
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_qaenv(n, ["down"])
+    removed = []
+    for path in _issue_worktrees(n):
+        r = git("worktree", "remove", "--force", path, cwd=main_root())
+        if r.returncode == 0:
+            removed.append(os.path.basename(path))
+    git("worktree", "prune", cwd=main_root())
+    if not info.get("isCrossRepository"):
+        for b in [head] + [l.strip(" *+") for l in git("branch", "--list", f"{head}--*", cwd=main_root()).stdout.splitlines()]:
+            if b:
+                git("branch", "-D", b, cwd=main_root())
+    note = _update_base(base, head)
+    _, istate, _ = _last_qa_report(n)
+    if istate == "OPEN":
+        subprocess.run(["gh", "issue", "close", str(n), "-c", f"Entregue em {base} via #{pr} (/flow:run --merge)."],
+                       capture_output=True, text=True)
+    sha = ""
+    after, _ = _gh_json("pr", "view", pr, "--json", "mergeCommit,url")
+    if after and after.get("mergeCommit"):
+        sha = (after["mergeCommit"].get("oid") or "")[:7]
+    with _Guard():
+        cur = load(n)
+        cur["note"] = f"mergeado {sha}".strip()
+        cur["merged"] = sha
+        save(n, cur)
+    import contextlib
+    import io
+    with contextlib.redirect_stdout(io.StringIO()):
+        cmd_done(n, "done")
+    print(f"worktrees removidos: {', '.join(removed) or '(nenhum)'}")
+    print(note)
+    _merge_out(f"MERGE:DONE {info['url']} {sha}".strip(), 0)
+
+
 def cmd_done(n, stage="done"):
     pre = load(n)
     if pre and (pre.get("qa_env") or {}).get("state") in ("up", "starting", "failed") and stage in TERMINAL:
@@ -1108,8 +1231,6 @@ def main(argv):
         cmd_qapart(need(0), args[1:])
     elif cmd == "slice":
         cmd_slice(need(0), args[1:])
-    elif cmd == "event":
-        cmd_event(need(0), args[1:])
     elif cmd == "done":
         cmd_done(need(0), args[1] if len(args) > 1 else "done")
     elif cmd == "rm":
@@ -1126,6 +1247,8 @@ def main(argv):
         cmd_agents(need(0))
     elif cmd == "talk":
         cmd_talk(need(0), args[1:])
+    elif cmd == "merge":
+        cmd_merge(need(0), args[1:])
     elif cmd == "qa-env":
         cmd_qaenv(need(0), args[1:])
     elif cmd == "playbook-dir":
