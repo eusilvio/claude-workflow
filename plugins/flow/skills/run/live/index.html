@@ -301,6 +301,19 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     impl: { planned: "na fila", running: "programando", done: "pronta ✓", failed: "falhou" },
     qa: { planned: "na fila", running: "testando", done: "terminou ✓", blocked: "bloqueou" },
   };
+  // o boneco grande: coordena enquanto as partes trabalham; vira o integrador (ou o QA que junta) quando todas terminam
+  function leadRole(it) {
+    const sl = Object.values(it.slices), qp = Object.values(it.qaparts);
+    if (it.stage === "implement" && sl.length) {
+      const done = sl.filter(x => ["done", "failed"].includes(x.state)).length;
+      return done === sl.length ? { role: "integrador", txt: `juntando ${sl.length} partes`, busy: true } : { role: "coordenação", txt: `espera as partes · ${done}/${sl.length}`, busy: false };
+    }
+    if (it.stage === "qa" && qp.length) {
+      const done = qp.filter(x => ["done", "blocked"].includes(x.state)).length;
+      return done === qp.length ? { role: "QA", txt: "juntando o relatório", busy: true } : { role: "coordenação", txt: `espera o QA · ${done}/${qp.length}`, busy: false };
+    }
+    return null;
+  }
   function crewTag(it, m) {
     if (m.talk && m.talk.until > Date.now()) return [m.talk.label, "#e6c8ff"];
     if (m.path.length) return ["chegando…", "#8d97b3"];
@@ -465,6 +478,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     if (it.waitOn.length && it.stage === "queued") return ["esperando " + it.waitOn.map(x => "#" + x).join(","), "#8d97b3"];
     if (it.path.length) return ["andando…", "#8d97b3"];
     if (it.talk && it.talk.until > Date.now()) return [it.talk.label, "#e6c8ff"];
+    const lr = leadRole(it);
+    if (lr) return [lr.txt, lr.busy ? "#f0a183" : "#8d97b3"];
     const p = it.progress, q = it.qa;
     return ({
       queued: ["na fila", "#8d97b3"], spec: ["escrevendo a spec", "#c4cbe0"],
@@ -504,7 +519,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
           if (!it.path.length && it.leaving) { removeItem(it); continue; }
         } else { let r = it.face - a.g.rotation.y; r = Math.atan2(Math.sin(r), Math.cos(r)); a.g.rotation.y += r * Math.min(1, dt * 8); }
         if (p.x > -10 && p.x < -6.5 && Math.abs(p.z - 3.1) < 1.2) nearGate = true;
-        const working = !walking && ["implement", "qa", "fix", "spec"].includes(it.stage) && !it.user;
+        const lr = leadRole(it);
+        const working = !walking && ["implement", "qa", "fix", "spec"].includes(it.stage) && !it.user && (!lr || lr.busy);
         const ph = t * 10 + it.n;
         a.legs.forEach((l, i) => { l.rotation.x = walking && !reduce ? Math.sin(ph + (i % 2) * Math.PI) * 0.6 : 0; });
         a.arms[0].position.y = 0.78 + (working && !reduce ? Math.max(0, Math.sin(t * 14 + it.n)) * 0.14 : 0);
@@ -518,7 +534,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         a.darkMat.color.setHex(it.user ? 0x7c62c9 : bad ? 0x7a3d44 : COL.clayD);
         a.ring.visible = sel === it.n;
         const [txt, col] = tagFor(it), k = txt + col;
-        if (k !== a.tagStr) { a.tagStr = k; a.tag.userData.draw([{ text: "#" + it.n, font: "700 44px 'Pixelify Sans', monospace", color: "#ffe2d4", y: 34 }, { text: txt, font: "500 24px 'IBM Plex Sans', sans-serif", color: col, y: 84 }]); }
+        const head = "#" + it.n + (lr ? " · " + lr.role : "");
+        if (k + head !== a.tagStr) { a.tagStr = k + head; a.tag.userData.draw([{ text: head, font: `700 ${lr ? 28 : 44}px 'Pixelify Sans', monospace`, color: "#ffe2d4", y: 34 }, { text: txt, font: "500 24px 'IBM Plex Sans', sans-serif", color: col, y: 84 }]); }
         for (const m of it.crew.values()) {
           const ca = m.a, cp = ca.g.position; let cw = false;
           if (m.path.length) {
@@ -541,7 +558,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
       }
       for (const sector of ["implement", "qa", "fix", "spec"]) (screens[sector] || []).forEach((m, i) => {
         const n = occupied[sector][i], it = n != null && items.get(n);
-        const on = it && !it.path.length && SECTOR_OF[it.stage] === sector && !it.user;
+        const lr = it && leadRole(it);
+        const on = it && !it.path.length && SECTOR_OF[it.stage] === sector && !it.user && (!lr || lr.busy);
         const base = { implement: COL.glow, qa: COL.pass, fix: COL.unv, spec: COL.paper }[sector];
         m.material.emissive.setHex(on ? base : 0x000000);
         m.material.emissiveIntensity = on ? (reduce ? 0.7 : 0.5 + Math.abs(Math.sin(t * 6 + i)) * 0.5) : 0;
