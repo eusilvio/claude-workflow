@@ -1,7 +1,7 @@
 ---
 name: feature
 description: Investigate the surrounding code and open a well-specified new-feature issue. With --agent, chains implementation + QA as background subagents in a dedicated worktree.
-argument-hint: <short feature description> [--agent [--auto] [--merge] [--realtime]]
+argument-hint: <short feature description> [--local] [--agent [--auto] [--merge] [--realtime]]
 allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Write, Skill
 ---
 
@@ -28,12 +28,13 @@ The feature does not exist yet - there is nothing to map. Investigate the
 SURROUNDINGS: the module where it should live, analogous patterns to mirror,
 and the integration points it will touch.
 
-**Brain first.** If the repo has `docs/brain/INDEX.md`, read it and open the
+**Brain first.** If the repo has `<brain>/INDEX.md`, read it and open the
 notes that touch this task (`${CLAUDE_PLUGIN_ROOT}/scripts/brain.py find <terms>` when the index is long),
 following the read protocol of the `brain` skill. Notes are claims: check
 their anchors against the code, and cite every note you relied on in the
 issue header as `Brain: [[slug]], ...`. A note the code contradicts goes
 under `## Problem` as stale.
+(`<brain>` = the directory `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py dir` prints (`docs/brain/` by default; `.flow/brain/` of the main checkout for a local, unversioned brain).)
 
 **Codemap first, grep last.** `${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py find <term> [term ...]` answers
 "where is X" in one call: symbols with `path:line` (functions, types, HTTP
@@ -99,7 +100,7 @@ guessed - and EVERY item carries a `Recommended resolution:` line so
 implementer gets (Implementer notes: files to create in dependency order,
 edge cases). Do NOT post a separate implementer comment.
 
-**Use the repo's QA traps.** If the QA playbook (`docs/brain/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`,
+**Use the repo's QA traps.** If the QA playbook (`<brain>/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`,
 or the path CLAUDE.md names) has `## Armadilhas de teste`, read it before
 writing criteria. Every trap whose `Gatilho` matches this change becomes part
 of the issue: its probe goes into the matching criterion's `verify:` or into
@@ -122,8 +123,20 @@ Stamp the anchor in the body header:
 
 ## 4. Open it
 
-`gh issue create` (title, body, labels - the module label plus `feature`).
-Capture the issue number. Return only the link.
+Where the spec lives: `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec mode`
+(first word). `--local` in your arguments forces local.
+
+- **`github`**: `gh issue create` (title, body, labels - the module label plus
+  `feature`). Capture the issue number. Return only the link.
+- **`local`**: no GitHub issue - never call `gh issue create`. Write the same
+  body as a local spec:
+  ```
+  ${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec new --title "<title>" --labels "<labels>" --source "<backlog line, if your prompt gave one>" <<'FLOW_SPEC'
+  <body>
+  FLOW_SPEC
+  ```
+  The number is in its `SPEC:<n>` line. Return only the path it prints.
+  The number is used everywhere an issue number would be (`ISSUE:<n>` below).
 
 ## 5. Final output
 

@@ -77,6 +77,10 @@ pipeline skip the issue)
 - **Every criterion has a `verify:` line** - the exact command and expected
   result, or `MANUAL -` steps when only a human can see it. Same rule as
   `issue-spec` (Success criteria): QA runs the command verbatim first.
+- **Test commands reach the test.** Same rule as `issue-spec`: run new tests
+  through the script whose config includes them (integration tests usually
+  have their own script and config); a pattern the default config excludes
+  finds 0 files and proves nothing.
 - **Do not invent the neighborhood.** If there is no analogous pattern, say so
   — and that becomes an open decision (which pattern to adopt).
 - **Proportionality:** small self-contained feature → Goal + Neighborhood +

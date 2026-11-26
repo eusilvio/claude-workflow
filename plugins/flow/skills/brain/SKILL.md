@@ -11,7 +11,7 @@ brain is **distilled** memory: what stays true across changes. An issue
 records; a note teaches.
 
 ```
-docs/brain/                 (FLOW_BRAIN_DIR overrides)
+docs/brain/                 (FLOW_BRAIN_DIR overrides; local brain: .flow/brain/)
 ├── INDEX.md                one line per note - the only file read every time
 ├── domain/                 business rules, glossary, invariants of the product
 ├── decisions/              why X and not Y - the alternative that was rejected
@@ -19,8 +19,14 @@ docs/brain/                 (FLOW_BRAIN_DIR overrides)
 └── qa-playbook.md          QA setup + test traps (owned by flow:qa)
 ```
 
-Tool: `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py` - `init`, `find <terms>`,
-`check [--changed [BASE]]`.
+Tool: `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py` - `init [--local]`, `dir`,
+`find <terms>`, `check [--changed [BASE]]`.
+
+**Where it is:** always ask `brain.py dir` (`tracked|local|none<TAB>dir`),
+never assume `docs/brain/`. A **local brain** (`brain.py init --local`) lives
+in `.flow/brain/` of the main checkout, listed in `.git/info/exclude`: never
+committed, and `brain.py dir` finds it from any worktree (a worktree has no
+untracked files).
 
 ## Note format
 
@@ -101,6 +107,11 @@ After writing: add or fix the INDEX line, then run `brain.py check
 Notes ship **inside the PR diff** (or the user's working tree for
 `/flow:learn`), reviewed like code. Never commit them straight to a shared
 branch.
+
+**Local brain:** there is no diff to ship in. Write the note straight into the
+directory `brain.py dir` prints (the main checkout, also from a worktree) and
+list it in the PR body under `Brain:` so the reviewer sees what was learned.
+Never `git add` it - it is excluded on purpose.
 
 ## Hygiene
 

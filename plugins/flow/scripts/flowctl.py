@@ -81,9 +81,36 @@ overlap/gate gravam sozinhos os eventos do run em <dir>/run-live.jsonl.
                                           principal sem trocar de branch e encerra a issue. Ultima linha:
                                           MERGE:DONE <url> | MERGE:WAIT ci-pending | MERGE:BEHIND | MERGE:CONFLICT |
                                           MERGE:BLOCKED <motivo> | MERGE:FAILED <motivo> (exit 0 so em DONE/READY)
+  flowctl.py papercut <N> skill=<s> what_tried=<w> expected=<e> actual=<a> [suggested_fix=<f>] [workaround=<w>] [severity=<friction|bug|blocker>]
+                                          registra um papercut (relatorio de friccao/bug de ferramenta);
+                                          append em <dir>/papercuts.jsonl, sem N: issue=0
+  flowctl.py papercuts [--skill <s>] [--severity <s>] [--last N]
+                                          lista papercuts (filtros opcionais); --last N mostra os ultimos N
+  flowctl.py metric <N> <stage> [tokens=X] [cost=Y] [latency=Z] [tool_calls=W] [tool_errors=E]
+                                          registra metricas de custo/desempenho do stage; append em <dir>/metrics.jsonl
+  flowctl.py report [--skill <s>] [--last N]
+                                          relatorio agregado de metricas por stage e issue
   flowctl.py playbook-dir                 diretorio das armadilhas de QA pendentes
   flowctl.py backlog <arquivo> pending    itens "- [ ] fix:|feat:" pendentes (linha<TAB>tipo<TAB>descricao)
   flowctl.py backlog <arquivo> mark <linha> <x|?|!> <nota>
+
+Spec store: o contrato de cada item e uma issue do GitHub OU uma spec local em
+<checkout principal>/.flow/specs/<N>.md (modo local, sem issue). Todo estagio le
+e escreve por aqui; com spec local o comando nao toca no GitHub.
+  flowctl.py spec init                    liga o modo local: cria .flow/specs/ e o poe em .git/info/exclude
+  flowctl.py spec mode                    "local|github<TAB>dir" (local = diretorio existe ou FLOW_LOCAL_SPECS=1)
+  flowctl.py spec new --title T [--labels a,b] [--source S] [--body-file f]
+                                          cria spec local (corpo no stdin); numero a partir de FLOW_SPEC_BASE
+                                          (padrao 7001). Imprime SPEC:<N><TAB><caminho>
+  flowctl.py spec ls                      specs locais: N, estado, titulo, origem
+  flowctl.py spec view <N> [--json]       issue ou spec (texto; --json = number,title,body,state,labels,comments,url,local)
+  flowctl.py spec body <N>                so o corpo
+  flowctl.py spec qa <N> [--count]        ultimo "## QA report" (ou quantos existem)
+  flowctl.py spec comment <N> [--body-file f]   comenta (texto no stdin)
+  flowctl.py spec edit <N> [--body-file f]      troca o corpo (texto no stdin)
+  flowctl.py spec close <N> [nota]        encerra (subagente nao pode)
+  flowctl.py spec ref <N> [--search]      linha do corpo do PR ("Closes #N" | "Flow-Spec: N") ou o termo de busca
+  flowctl.py spec path <N>                caminho da spec local (exit 1 se for issue do GitHub)
 
 Estados (stage): queued, spec, implement, qa, fix, ready, blocked, skipped, failed, done.
 """
@@ -824,10 +851,7 @@ def qa_merge(n, data, sha, post):
         fh.write(report)
     print(f"relatorio: {rp}")
     if post:
-        r = subprocess.run(["gh", "issue", "comment", str(n), "--body-file", rp], capture_output=True, text=True)
-        if r.returncode != 0:
-            die(f"gh issue comment falhou: {r.stderr.strip()}", 1)
-        print(f"REPORT: {r.stdout.strip()}")
+        print(f"REPORT: {issue_comment(n, report)}")
     if verdict == "FAIL" and rnd >= 3:
         print("VERIFY:BLOCKED qa-loop-exhausted")
     elif verdict == "BLOCKED":
@@ -942,6 +966,263 @@ def main_root():
         if line.startswith("worktree "):
             return line[len("worktree "):]
     die("nao estou dentro de um repositorio git")
+
+
+# ------------------------------------------------------------------ spec store
+# O contrato de cada item do pipeline mora numa issue do GitHub (padrao) ou num
+# arquivo local <checkout principal>/.flow/specs/<N>.md (modo local: nenhuma
+# issue e criada). Os estagios leem e escrevem pelo `flowctl.py spec ...`, entao
+# os skills funcionam igual nos dois modos. A spec local vive no checkout
+# principal, fora do versionamento (`spec init` grava em .git/info/exclude), e e
+# lida dali mesmo de dentro de um worktree (que nao tem arquivos nao rastreados).
+
+SPEC_BASE = int(os.environ.get("FLOW_SPEC_BASE", "7001"))
+SPEC_COMMENT_RE = re.compile(r"^<!-- flow:comment (\S+) -->$", re.M)
+SPEC_FIELDS = ("number", "title", "state", "labels", "source", "created", "updated")
+
+
+def specs_dir():
+    return os.environ.get("FLOW_SPECS_DIR") or os.path.join(main_root(), ".flow", "specs")
+
+
+def spec_mode():
+    return "local" if os.environ.get("FLOW_LOCAL_SPECS") == "1" or os.path.isdir(specs_dir()) else "github"
+
+
+def spec_file(n):
+    if not re.fullmatch(r"\d+", str(n)):
+        die(f"numero de spec invalido: {n}")
+    return os.path.join(specs_dir(), f"{n}.md")
+
+
+def is_local_spec(n):
+    return os.path.isfile(spec_file(n))
+
+
+def _now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def _spec_parse(text):
+    meta, rest = {}, text
+    if text.startswith("---\n"):
+        end = text.find("\n---\n", 3)
+        if end != -1:
+            for line in text[4:end].splitlines():
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    meta[k.strip()] = v.strip()
+            rest = text[end + 5:]
+    marks = list(SPEC_COMMENT_RE.finditer(rest))
+    body = (rest[:marks[0].start()] if marks else rest).strip("\n")
+    comments = []
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(rest)
+        comments.append({"createdAt": m.group(1), "body": rest[m.end():end].strip("\n")})
+    return meta, body, comments
+
+
+def _spec_render(meta, body, comments):
+    head = ["---"] + [f"{k}: {meta[k]}" for k in SPEC_FIELDS if meta.get(k) not in (None, "")]
+    head += [f"{k}: {v}" for k, v in meta.items() if k not in SPEC_FIELDS and v not in (None, "")]
+    out = "\n".join(head + ["---", ""]) + "\n" + body.strip("\n") + "\n"
+    for c in comments:
+        out += f"\n<!-- flow:comment {c['createdAt']} -->\n" + c["body"].strip("\n") + "\n"
+    return out
+
+
+def _spec_load(n):
+    with open(spec_file(n), encoding="utf-8") as fh:
+        return _spec_parse(fh.read())
+
+
+def _spec_save(n, meta, body, comments):
+    meta["updated"] = _now()
+    p = spec_file(n)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(_spec_render(meta, body, comments))
+    os.replace(tmp, p)
+
+
+def issue_view(n):
+    """(dados, erro): number, title, body, state, labels, comments, url da issue ou da spec local."""
+    if is_local_spec(n):
+        meta, body, comments = _spec_load(n)
+        labels = [{"name": l.strip()} for l in (meta.get("labels") or "").split(",") if l.strip()]
+        return {"number": int(n), "title": meta.get("title", ""), "body": body,
+                "state": (meta.get("state") or "OPEN").upper(), "labels": labels, "comments": comments,
+                "url": spec_file(n), "source": meta.get("source", ""), "local": True}, ""
+    data, err = _gh_json("issue", "view", str(n), "--json", "number,title,body,state,labels,comments,url")
+    if isinstance(data, dict):
+        data["local"] = False
+    return data, err
+
+
+def _gh_with_body(args, text):
+    fd, tmp = tempfile.mkstemp(suffix=".md")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    try:
+        return subprocess.run(["gh", *[a.replace("@BODY", tmp) for a in args]], capture_output=True, text=True)
+    finally:
+        os.unlink(tmp)
+
+
+def issue_comment(n, text):
+    if is_local_spec(n):
+        with _Guard():
+            meta, body, comments = _spec_load(n)
+            comments.append({"createdAt": _now(), "body": text})
+            _spec_save(n, meta, body, comments)
+        return f"{spec_file(n)}#comentario-{len(comments)}"
+    r = _gh_with_body(["issue", "comment", str(n), "--body-file", "@BODY"], text)
+    if r.returncode != 0:
+        die(f"gh issue comment falhou: {r.stderr.strip()}", 1)
+    return r.stdout.strip()
+
+
+def issue_edit_body(n, text):
+    if is_local_spec(n):
+        with _Guard():
+            meta, _, comments = _spec_load(n)
+            _spec_save(n, meta, text, comments)
+        return
+    # gh issue edit quebra com projectCards; a API REST nao
+    r = _gh_with_body(["api", "-X", "PATCH", f"repos/{{owner}}/{{repo}}/issues/{n}", "-F", "body=@@BODY"], text)
+    if r.returncode != 0:
+        die(f"gh api PATCH issue falhou: {r.stderr.strip()}", 1)
+
+
+def issue_close(n, note):
+    if is_local_spec(n):
+        with _Guard():
+            meta, body, comments = _spec_load(n)
+            meta["state"] = "CLOSED"
+            if note:
+                comments.append({"createdAt": _now(), "body": note})
+            _spec_save(n, meta, body, comments)
+        return
+    subprocess.run(["gh", "issue", "close", str(n), *(["-c", note] if note else [])], capture_output=True, text=True)
+
+
+def qa_reports(view):
+    return [c.get("body") or "" for c in (view or {}).get("comments") or []
+            if (c.get("body") or "").startswith("## QA report")]
+
+
+def _text_arg(rest):
+    if "--body-file" in rest:
+        i = rest.index("--body-file")
+        if i + 1 >= len(rest):
+            die("--body-file sem caminho")
+        with open(rest[i + 1], encoding="utf-8") as fh:
+            return fh.read()
+    if sys.stdin.isatty():
+        die("texto esperado no stdin ou em --body-file")
+    return sys.stdin.read()
+
+
+def _opt(rest, name, default=""):
+    if name in rest:
+        i = rest.index(name)
+        if i + 1 < len(rest):
+            return rest[i + 1]
+        die(f"{name} sem valor")
+    return default
+
+
+def _need_view(n):
+    data, err = issue_view(n)
+    if not isinstance(data, dict):
+        die(f"#{n}: nem spec local nem issue do GitHub ({err[:160]})", 1)
+    return data
+
+
+def cmd_spec(args):
+    if not args:
+        die("acoes: init | mode | new | ls | view | body | comment | edit | close | qa | ref | path")
+    act, rest = args[0], args[1:]
+    if act == "init":
+        d = specs_dir()
+        os.makedirs(d, exist_ok=True)
+        root = main_root()
+        rel = os.path.relpath(d, root)
+        if not rel.startswith(".."):
+            common = git("rev-parse", "--git-common-dir", cwd=root).stdout.strip()
+            common = common if os.path.isabs(common) else os.path.join(root, common)
+            exc = os.path.join(common, "info", "exclude")
+            os.makedirs(os.path.dirname(exc), exist_ok=True)
+            pat = "/" + rel.replace(os.sep, "/") + "/"
+            cur = open(exc, encoding="utf-8").read() if os.path.isfile(exc) else ""
+            if pat not in cur.splitlines():
+                with open(exc, "a", encoding="utf-8") as fh:
+                    fh.write(("" if not cur or cur.endswith("\n") else "\n") + pat + "\n")
+        print(f"SPECS: {d}")
+    elif act == "mode":
+        print(f"{spec_mode()}\t{specs_dir()}")
+    elif act == "new":
+        title = _opt(rest, "--title")
+        if not title:
+            die("uso: spec new --title <titulo> [--labels a,b] [--source <origem>] [--body-file f] (corpo no stdin)")
+        body = _text_arg(rest)
+        d = specs_dir()
+        os.makedirs(d, exist_ok=True)
+        with _Guard():
+            nums = [int(f[:-3]) for f in os.listdir(d) if re.fullmatch(r"\d+\.md", f)]
+            n = max(nums + [SPEC_BASE - 1]) + 1
+            meta = {"number": n, "title": title, "state": "OPEN", "labels": _opt(rest, "--labels"),
+                    "source": _opt(rest, "--source"), "created": _now()}
+            _spec_save(n, meta, body, [])
+        print(f"SPEC:{n}\t{spec_file(n)}")
+    elif act == "ls":
+        d = specs_dir()
+        files = sorted((f for f in os.listdir(d) if re.fullmatch(r"\d+\.md", f)), key=lambda f: int(f[:-3])) \
+            if os.path.isdir(d) else []
+        for f in files:
+            meta, _, _ = _spec_load(f[:-3])
+            print(f"{f[:-3]}\t{meta.get('state', 'OPEN')}\t{meta.get('title', '')}\t{meta.get('source', '')}")
+    elif act in ("view", "body", "qa", "path", "ref"):
+        n = rest[0] if rest else die(f"uso: spec {act} <N>")
+        if act == "path":
+            if not is_local_spec(n):
+                die(f"#{n} nao e spec local", 1)
+            print(spec_file(n))
+        elif act == "ref":
+            local = is_local_spec(n)
+            if "--search" in rest:
+                print(f"Flow-Spec: {n}" if local else f"#{n}")
+            else:
+                print(f"Flow-Spec: {n}" if local else f"Closes #{n}")
+        else:
+            data = _need_view(n)
+            if act == "body":
+                print(data.get("body") or "")
+            elif act == "qa":
+                reps = qa_reports(data)
+                print(len(reps) if "--count" in rest else (reps[-1] if reps else ""))
+            elif "--json" in rest:
+                print(json.dumps(data, ensure_ascii=False, indent=2))
+            else:
+                reps = len(qa_reports(data))
+                where = f"spec local {data['url']}" if data.get("local") else data.get("url", "")
+                print(f"# {data.get('title', '')}\n#{n} · {data.get('state')} · {where}\n")
+                print(data.get("body") or "")
+                print(f"\n({len(data.get('comments') or [])} comentario(s), {reps} QA report(s); "
+                      f"`spec qa {n}` mostra o ultimo, `spec view {n} --json` traz todos)")
+    elif act in ("comment", "edit", "close"):
+        n = rest[0] if rest else die(f"uso: spec {act} <N>")
+        _need_view(n)
+        if act == "close":
+            issue_close(n, " ".join(rest[1:]))
+            print(f"#{n} encerrada")
+        elif act == "comment":
+            print(issue_comment(n, _text_arg(rest[1:])))
+        else:
+            issue_edit_body(n, _text_arg(rest[1:]))
+            print(f"#{n} corpo atualizado")
+    else:
+        die(f"acao desconhecida: spec {act}")
 
 
 def qaenv_recipe():
@@ -1189,10 +1470,10 @@ def _ci_state(rollup):
 
 
 def _last_qa_report(n):
-    data, err = _gh_json("issue", "view", str(n), "--json", "comments,state")
-    if data is None:
+    data, err = issue_view(n)
+    if not isinstance(data, dict):
         return None, None, err
-    reps = [c.get("body") or "" for c in data.get("comments") or [] if (c.get("body") or "").startswith("## QA report")]
+    reps = qa_reports(data)
     return (reps[-1] if reps else ""), data.get("state"), ""
 
 
@@ -1296,8 +1577,7 @@ def cmd_merge(n, args):
     note = _update_base(base, head)
     _, istate, _ = _last_qa_report(n)
     if istate == "OPEN":
-        subprocess.run(["gh", "issue", "close", str(n), "-c", f"Entregue em {base} via #{pr} (/flow:run --merge)."],
-                       capture_output=True, text=True)
+        issue_close(n, f"Entregue em {base} via #{pr} (/flow:run --merge).")
     sha = ""
     after, _ = _gh_json("pr", "view", pr, "--json", "mergeCommit,url")
     if after and after.get("mergeCommit"):
@@ -1495,11 +1775,10 @@ def gate_body(body):
 
 
 def cmd_gate(n):
-    r = subprocess.run(["gh", "issue", "view", str(n), "--json", "body,state", "-q", "[.state,.body]|@json"],
-                       capture_output=True, text=True)
-    if r.returncode != 0:
-        die(f"gh issue view {n} falhou: {r.stderr.strip()}", 1)
-    state, body = json.loads(r.stdout)
+    data, err = issue_view(n)
+    if not isinstance(data, dict):
+        die(f"issue/spec {n} nao encontrada: {err.strip()}", 1)
+    state, body = data.get("state"), data.get("body")
     problems, warnings = gate_body(body or "")
     if state != "OPEN":
         problems.insert(0, f"issue esta {state}")
@@ -1540,6 +1819,111 @@ def cmd_backlog(path, action, rest):
         print(lines[ln - 1])
         return
     die("acoes: pending | mark")
+
+
+def _append_jsonl(filename, record):
+    p = os.path.join(state_dir(), filename)
+    record = {"ts": _now(), **record}
+    with open(p, "a", encoding="utf-8") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        fcntl.flock(fh, fcntl.LOCK_UN)
+    return p
+
+
+def _read_jsonl(filename):
+    p = os.path.join(state_dir(), filename)
+    if not os.path.isfile(p):
+        return []
+    out = []
+    with open(p, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                pass
+    return out
+
+
+def cmd_papercut(n, pairs):
+    kv = parse_kv(pairs)
+    for req in ("skill", "what_tried", "expected", "actual"):
+        if not kv.get(req):
+            die(f"papercut: campo obrigatorio '{req}' ausente")
+    rec = {
+        "issue": int(n) if str(n).isdigit() else 0,
+        "skill": kv["skill"],
+        "what_tried": kv["what_tried"],
+        "expected": kv["expected"],
+        "actual": kv["actual"],
+        "suggested_fix": kv.get("suggested_fix", ""),
+        "workaround": kv.get("workaround", ""),
+        "stage": kv.get("stage", ""),
+        "severity": kv.get("severity", "friction"),
+    }
+    p = _append_jsonl("papercuts.jsonl", rec)
+    print(f"PAPERCUT:OK {p}")
+
+
+def cmd_papercuts(args):
+    skill_f = _opt(args, "--skill")
+    sev_f = _opt(args, "--severity")
+    last_n = int(_opt(args, "--last", "0") or 0)
+    rows = _read_jsonl("papercuts.jsonl")
+    if skill_f:
+        rows = [r for r in rows if skill_f in r.get("skill", "")]
+    if sev_f:
+        rows = [r for r in rows if r.get("severity") == sev_f]
+    if last_n > 0:
+        rows = rows[-last_n:]
+    if not rows:
+        print("(nenhum papercut)")
+        return
+    for r in rows:
+        iss = f"#{r['issue']}" if r.get("issue") else "-"
+        print(f"[{r.get('ts', '?')}] {r.get('severity', '?'):<8} {iss:<6} {r.get('skill', '?')}: {r.get('what_tried', '')[:60]} -> {r.get('actual', '')[:60]}")
+
+
+def cmd_metric(n, stage, pairs):
+    kv = parse_kv(pairs)
+    rec = {"issue": int(n) if str(n).isdigit() else 0, "stage": stage}
+    for k in ("tokens", "cost", "latency", "tool_calls", "tool_errors"):
+        if k in kv:
+            try:
+                rec[k] = float(kv[k]) if k in ("cost", "latency") else int(kv[k])
+            except ValueError:
+                rec[k] = kv[k]
+    p = _append_jsonl("metrics.jsonl", rec)
+    print(f"METRIC:OK {stage} #{rec['issue']} -> {p}")
+
+
+def cmd_report(args):
+    skill_f = _opt(args, "--skill")
+    last_n = int(_opt(args, "--last", "0") or 0)
+    rows = _read_jsonl("metrics.jsonl")
+    if skill_f:
+        rows = [r for r in rows if r.get("stage") == skill_f]
+    if last_n > 0:
+        rows = rows[-last_n:]
+    if not rows:
+        print("(nenhuma metrica registrada)")
+        return
+    by_stage = {}
+    for r in rows:
+        st = r.get("stage", "?")
+        agg = by_stage.setdefault(st, {"count": 0, "tokens": 0, "cost": 0.0, "latency": 0.0, "tool_calls": 0, "tool_errors": 0})
+        agg["count"] += 1
+        agg["tokens"] += int(r.get("tokens") or 0)
+        agg["cost"] += float(r.get("cost") or 0.0)
+        agg["latency"] += float(r.get("latency") or 0.0)
+        agg["tool_calls"] += int(r.get("tool_calls") or 0)
+        agg["tool_errors"] += int(r.get("tool_errors") or 0)
+    print(f"{'stage':<14} {'runs':>5} {'tokens':>10} {'cost($)':>9} {'lat(s)':>8} {'calls':>7} {'errs':>6}")
+    for st, a in sorted(by_stage.items()):
+        print(f"{st:<14} {a['count']:>5} {a['tokens']:>10} {a['cost']:>9.4f} {a['latency']:>8.1f} {a['tool_calls']:>7} {a['tool_errors']:>6}")
 
 
 def main(argv):
@@ -1598,8 +1982,18 @@ def main(argv):
         cmd_qaenv(need(0), args[1:])
     elif cmd == "playbook-dir":
         print(os.path.join(state_dir(), "playbook"))
+    elif cmd == "papercut":
+        cmd_papercut(need(0), args[1:])
+    elif cmd == "papercuts":
+        cmd_papercuts(args)
+    elif cmd == "metric":
+        cmd_metric(need(0), need(1), args[2:])
+    elif cmd == "report":
+        cmd_report(args)
     elif cmd == "backlog":
         cmd_backlog(need(0), need(1), args[2:])
+    elif cmd == "spec":
+        cmd_spec(args)
     else:
         die(f"comando desconhecido: {cmd} (veja --help)")
 

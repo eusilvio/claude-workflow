@@ -157,6 +157,15 @@ one; otherwise list it as an Open decision.
   - ✗ `verify: run the API tests`
   - ✓ `verify: npx vitest run src/modules/quotes/__tests__/discount.test.ts -t "applies discount once"` -> 1 passed
   - ✓ `verify: curl -s -o /dev/null -w '%{http_code}' -X POST $API/v1/quotes -d '{}'` -> 400
+- **A test command must reach the test it names.** Repos often split
+  tests by config (`vitest.config.integration.ts`, a `test:integration`
+  script, a pytest marker) and the default script excludes the rest: the
+  command then prints "No test files found" and proves nothing. Before
+  writing a test `verify:` (and the `## How to verify` line), read the
+  package's `scripts` and the test config's `include`/`exclude`, pick the
+  script whose config includes that file, and state any env it needs (test
+  database URL). Example: `*.integration.test.ts` excluded by
+  `vitest.config.ts` -> `pnpm --filter <pkg> test:integration <pattern>`.
 - **MANUAL is the exception, not the default.** Only UI look-and-feel and
   flows no command can reach. MANUAL criteria are the ones the orchestrator
   reports as `UNVERIFIED` in `--auto`; a criterion with no `verify:` line gets
@@ -184,6 +193,8 @@ Run before posting. Each miss is fixed in the draft, not noted as a caveat.
 - [ ] No Open decision restates Out of scope.
 - [ ] Every success criterion is numbered, discriminating, and has a
       `verify:` line with an exact command + expected result (or MANUAL steps).
+- [ ] Every test command runs under the config that includes its file
+      (unit vs integration script checked against `include`/`exclude`).
 - [ ] Any "single source of truth" requirement has a grep criterion.
 - [ ] Checklist puts the shared change first; checkpoints marked if >1
       shippable behavior.

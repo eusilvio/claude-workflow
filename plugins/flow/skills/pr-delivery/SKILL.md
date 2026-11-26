@@ -21,8 +21,12 @@ user-invocable: false
   In a worktree (`WT=<path>` in your prompt) the worktree is detached at the
   base: `git checkout -b <branch>` there. Never create the branch in the main
   checkout when a worktree was given.
-- Open the PR with `gh pr create`. The body MUST contain `Closes #<number>` so
-  GitHub closes the issue automatically on merge.
+- Open the PR with `gh pr create`. The body MUST contain the line
+  `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec ref <number>` prints:
+  `Closes #<number>` for a GitHub issue (GitHub closes it on merge), or
+  `Flow-Spec: <number>` for a local spec (`.flow/specs/<number>.md`, no GitHub
+  issue; the merge closes it). Never write `#<number>` for a local spec - it
+  would link an unrelated GitHub issue.
 
 ### Base branch - resolve it, never guess it
 
@@ -45,7 +49,7 @@ Always pass `--base <base>` explicitly to `gh pr create`. Note that `Closes #N`
 only auto-closes the issue when the PR merges into the default branch; for any
 other base `/flow:merge` closes it by hand.
 
-- **Do not close the issue by hand** - the merge (or `/flow:merge`) does.
+- **Do not close the issue or the spec by hand** - the merge (or `/flow:merge`) does.
 - **`gh` GraphQL warning**: never use `gh issue view` or `gh pr view` without
   explicit `--json` fields - the default query fetches `projectCards`
   (deprecated, exits 1). `gh pr edit` also triggers this; use
@@ -59,6 +63,8 @@ Include:
   (test/lint/typecheck) and the route/URL when there is a UI.
 - **Critérios da issue**: a checklist pulled from the issue body, item by
   item, as `- [ ] <criterion>`. Same list that gets printed in chat (below).
+- Local spec: the spec file is not on GitHub, so the PR body also carries the
+  spec title on top - the reviewer only sees the PR.
 - Known risks or follow-ups, if any.
 
 ## After the PR is created - show the criteria

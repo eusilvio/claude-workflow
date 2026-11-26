@@ -35,6 +35,10 @@ gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$
 (If owner/repo are not yet known for the GraphQL call, derive them first from
 `git remote get-url origin` in the same message.)
 
+**Local specs.** Every `Flow-Spec: <n>` line in the PR `body` is a local spec
+(`.flow/specs/<n>.md`, no GitHub issue). They are linked items just like the
+closing issues: QA gate in step 3, close in step 5.
+
 Extract `headRefName` (feature branch to delete) and `baseRefName`. If
 `state` is `MERGED` or `CLOSED`, skip to step 5 (still close issues).
 
@@ -57,9 +61,9 @@ Extract `headRefName` (feature branch to delete) and `baseRefName`. If
 
 ## 3. QA gate - behavior first, diff second
 
-**3a. Require a QA report.** For each linked issue, fetch its comments
-(`gh issue view <N> --json comments`, batched) and find the most recent
-`## QA report`.
+**3a. Require a QA report.** For each linked issue or local spec, fetch the
+most recent `## QA report` (`${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec qa <N>`,
+batched; it reads the issue or the local spec).
 
 - Most recent verdict is **FAIL**: do NOT merge. Report which criteria
   failed, then step 3c. **BLOCKED**: do NOT merge; report the reason and
@@ -81,7 +85,8 @@ matching docs the repo's CLAUDE.md demands. Run
 `${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py check --changed <baseRefName>` inside the PR's worktree (or after
 `gh pr checkout`): `MISSING`/`ORPHAN` lines are minor findings - list them,
 they do not block. Same for `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py check --changed <baseRefName>`
-when the repo has `docs/brain/`: `STALE?`/`ANCHOR`/`LINK` are minor findings.
+when the repo has `<brain>/`: `STALE?`/`ANCHOR`/`LINK` are minor findings.
+(`<brain>` = the directory `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py dir` prints (`docs/brain/` by default; `.flow/brain/` of the main checkout for a local, unversioned brain).)
 
 Apply the calibration in the `qa-criteria` skill: you are reviewing code you
 did not write and have no stake in landing. "The intent is clear" and "minor,
@@ -181,7 +186,10 @@ gh issue close <N1> -c "Entregue em <baseRefName> via #<PR>. Fecha manualmente p
 - If the union is empty, scan the PR `body` for bare `#N` references and ASK
   the user which of those to close (never close bare references silently).
 
-Close the item in the orchestrator state, for every closed issue:
+- **Local specs**: nothing auto-closes them. Close each one:
+  `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec close <n> "Entregue em <baseRefName> via #<PR>."`
+
+Close the item in the orchestrator state, for every closed issue or spec:
 `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py done <N>` (ignore "sem estado":
 the issue never went through `/flow:run`).
 
@@ -189,7 +197,7 @@ the issue never went through `/flow:run`).
 
 The user should not have to judge whether an issue taught something. Decide
 here and run the `flow:learn` skill yourself (Skill tool). Skip silently
-when the repo has no `docs/brain/`.
+when the repo has no `<brain>/`.
 
 - **Playbook.** `ls "$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)"`
   lists a `<N>.md` for an issue just closed -> run `flow:learn` with

@@ -3,7 +3,8 @@
 anchors to the code each note describes, and a check that flags notes the
 code has moved past.
 
-Layout (default docs/brain/, override with FLOW_BRAIN_DIR):
+Layout (default docs/brain/, override with FLOW_BRAIN_DIR; a LOCAL brain lives
+in .flow/brain/ of the main checkout, not versioned, see `init --local`):
 
   INDEX.md               one line per note - the only file read every time
   domain/<slug>.md       business rules and glossary
@@ -13,7 +14,10 @@ Layout (default docs/brain/, override with FLOW_BRAIN_DIR):
 
 Usage (anywhere inside the repo or a worktree):
 
-  brain.py init                    scaffold the layout (idempotent)
+  brain.py init [--local]          scaffold the layout (idempotent); --local: in .flow/brain/ of the main
+                                   checkout, listed in .git/info/exclude (never committed)
+  brain.py dir                     where the brain is: "<tracked|local|none><TAB><absolute dir>"; from a
+                                   worktree a local brain resolves to the main checkout
   brain.py find <term> [term ...]  notes matching ALL terms, best first
   brain.py check [--changed [BASE]]
       - INDEX lines without a note, notes missing from INDEX
@@ -65,8 +69,37 @@ def repo_root():
         sys.exit("brain: not inside a git repository")
 
 
+LOCAL_BRAIN = os.path.join(".flow", "brain")
+
+
+def main_root():
+    """Checkout principal (o primeiro da lista de worktrees): onde mora o cerebro local."""
+    for line in git("worktree", "list", "--porcelain", check=False).splitlines():
+        if line.startswith("worktree "):
+            return line[len("worktree "):]
+    return None
+
+
+def brain_mode(root):
+    env = os.environ.get("FLOW_BRAIN_DIR")
+    if env:
+        return "tracked", env if os.path.isabs(env) else os.path.join(root, env)
+    tracked = os.path.join(root, "docs", "brain")
+    if os.path.isdir(tracked):
+        return "tracked", tracked
+    local = os.path.join(main_root() or root, LOCAL_BRAIN)
+    if os.path.isdir(local):
+        return "local", local
+    return "none", tracked
+
+
 def brain_dir(root):
-    return os.path.join(root, os.environ.get("FLOW_BRAIN_DIR", "docs/brain"))
+    return brain_mode(root)[1]
+
+
+def show(path, root):
+    rel = os.path.relpath(path, root)
+    return path if rel.startswith("..") else rel
 
 
 def parse(path):
@@ -96,8 +129,23 @@ def notes(bdir):
     return out
 
 
-def cmd_init(root):
-    bdir = brain_dir(root)
+def exclude(dirpath):
+    """Poe o diretorio em .git/info/exclude (compartilhado por todos os worktrees)."""
+    top = main_root()
+    rel = os.path.relpath(dirpath, top)
+    common = git("rev-parse", "--git-common-dir", root=top).strip()
+    common = common if os.path.isabs(common) else os.path.join(top, common)
+    exc = os.path.join(common, "info", "exclude")
+    os.makedirs(os.path.dirname(exc), exist_ok=True)
+    pat = "/" + rel.replace(os.sep, "/") + "/"
+    cur = open(exc, encoding="utf-8").read() if os.path.isfile(exc) else ""
+    if pat not in cur.splitlines():
+        with open(exc, "a", encoding="utf-8") as fh:
+            fh.write(("" if not cur or cur.endswith("\n") else "\n") + pat + "\n")
+
+
+def cmd_init(root, local=False):
+    bdir = os.path.join(main_root() or root, LOCAL_BRAIN) if local else brain_dir(root)
     created = []
     for t in TYPES:
         d = os.path.join(bdir, t)
@@ -112,6 +160,11 @@ def cmd_init(root):
         created.append(os.path.relpath(idx, root))
     rel = os.path.relpath(idx, root)
     print("created: " + (", ".join(created) if created else "nothing (already there)"))
+    if local:
+        exclude(bdir)
+        print(f"\nLocal brain at {bdir}: listed in .git/info/exclude, never committed. Every flow stage "
+              f"finds it with `brain.py dir`, also from a worktree.")
+        return 0
     print(f"\nAdd this line near the top of CLAUDE.md so every session finds it:\n\n"
           f"> Brain (memória destilada do repo): [{rel}]({rel}) - leia o índice antes de investigar.")
     return 0
@@ -135,7 +188,7 @@ def cmd_find(root, terms):
         print(f"no note matches: {' '.join(terms)}")
         return 1
     for _, rel, first in hits[:20]:
-        print(f"{os.path.relpath(os.path.join(bdir, rel), root)}  · {first}")
+        print(f"{show(os.path.join(bdir, rel), root)}  · {first}")
     return 0
 
 
@@ -158,7 +211,7 @@ def commits_since(root, path, date):
 def cmd_check(root, changed, base):
     bdir = brain_dir(root)
     if not os.path.isdir(bdir):
-        print(f"brain: no {os.path.relpath(bdir, root)}/ yet (run `brain.py init`)")
+        print(f"brain: no {show(bdir, root)}/ yet (run `brain.py init`)")
         return 0
     rel_notes = notes(bdir)
     problems = 0
@@ -185,7 +238,7 @@ def cmd_check(root, changed, base):
     for rel in rel_notes:
         meta, body = parse(os.path.join(bdir, rel))
         anchors = meta["anchors"]
-        if scope is not None and not (set(anchors) & scope or os.path.relpath(os.path.join(bdir, rel), root) in scope):
+        if scope is not None and not (set(anchors) & scope or show(os.path.join(bdir, rel), root) in scope):
             continue
         if os.path.normpath(rel) not in indexed:
             print(f"UNLISTED {rel} - add one line to INDEX.md")
@@ -222,7 +275,11 @@ def main(argv):
     root = repo_root()
     cmd, rest = argv[0], argv[1:]
     if cmd == "init":
-        return cmd_init(root)
+        return cmd_init(root, "--local" in rest)
+    if cmd == "dir":
+        mode, d = brain_mode(root)
+        print(f"{mode}\t{d}")
+        return 0
     if cmd == "find" and rest:
         return cmd_find(root, rest)
     if cmd == "check":

@@ -14,12 +14,13 @@ file writes paths with the plugin-root placeholder (dollar sign + `{CLAUDE_PLUGI
 the plugin root is `${CLAUDE_PLUGIN_ROOT}`. The skills `qa-criteria` and
 `scoped-checks` (under `${CLAUDE_PLUGIN_ROOT}/skills/`) are mandatory, and so
 is the repo's own checks skill in `.claude/skills/` when it has one. The
-repo's QA playbook (`docs/brain/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`, or the path its CLAUDE.md names) is your
+repo's QA playbook (`<brain>/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`, or the path its CLAUDE.md names) is your
 setup and your memory: its `## Armadilhas de teste` are probes you apply
 whenever their trigger matches, together with the pending traps other QA
 rounds left in `$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)`.
 New traps you learn go to that pending directory, never into the PR
 (step 5 of the contract).
+(`<brain>` = the directory `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py dir` prints (`docs/brain/` by default; `.flow/brain/` of the main checkout for a local, unversioned brain).)
 
 With `--part <id>` in your arguments you grade only your part of the
 issue's criteria and write a partial report instead of commenting (verify

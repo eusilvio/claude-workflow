@@ -1,16 +1,17 @@
 ---
 name: learn
-description: Add durable knowledge to the repo's brain (docs/brain/). With a sentence, turns a business rule, decision or lesson into a note. With --from <issue-or-PR>, distills 0-3 notes from a finished issue, its PR and QA reports. With --check, reviews stale notes. With --playbook, promotes the QA traps pending in the flow state into the repo's QA playbook. Writes to the working tree; never commits.
+description: Add durable knowledge to the repo's brain (docs/brain/, or a local .flow/brain/). With a sentence, turns a business rule, decision or lesson into a note. With --from <issue-or-PR>, distills 0-3 notes from a finished issue, its PR and QA reports. With --check, reviews stale notes. With --playbook, promotes the QA traps pending in the flow state into the repo's QA playbook. Writes to the working tree; never commits.
 argument-hint: "<fato em uma frase>" | --from <issue#|pr#> [--auto] | --check | --playbook [--auto]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(ls:*), Bash(rm:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Read, Write, Edit, Grep, Glob, AskUserQuestion
 ---
+(`<brain>` = the directory `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py dir` prints (`docs/brain/` by default; `.flow/brain/` of the main checkout for a local, unversioned brain).)
 
 Arguments: $ARGUMENTS
 
 Follow the `brain` skill (`${CLAUDE_PLUGIN_ROOT}/skills/brain/SKILL.md`) for
-format and rules - read it first. No `docs/brain/` yet: run
+format and rules - read it first. No `<brain>/` yet: run
 `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py init` and show the user the CLAUDE.md
-line it prints.
+line it prints (or `init --local` when the user wants the brain out of git).
 
 ## Mode 1 - a sentence (`/flow:learn "fabricante é a marca, fornecedor é o parceiro com CNPJ"`)
 
@@ -29,9 +30,10 @@ line it prints.
 
 ## Mode 2 - distill (`/flow:learn --from 231`)
 
-1. Load the record in ONE parallel batch: `gh issue view N --json
-   title,body,comments,labels`, the linked PR (`gh pr list --state all
-   --search "#N in:body" --json number,title,body`) and its diff stat
+1. Load the record in ONE parallel batch: `flowctl.py spec view N --json`
+   (GitHub issue or local spec `.flow/specs/N.md`), the linked PR
+   (`gh pr list --state all --search "<term> in:body" --json number,title,body`,
+   term from `flowctl.py spec ref N --search`: `#N` or `Flow-Spec: N`) and its diff stat
    (`gh pr diff <pr> --name-only`).
 2. Extract candidates - only what will still be true next month:
    - **domain**: settled facts in the issue that are general product rules,
@@ -86,11 +88,11 @@ With `--auto` (called by `/flow:merge`) nothing changes except that the
 user is not asked about unmerged files: they simply stay pending.
 
 1. List the pending files. None: say so and stop.
-2. Open the repo's playbook (`docs/brain/qa-playbook.md`, an existing legacy
+2. Open the repo's playbook (`<brain>/qa-playbook.md`, an existing legacy
    `docs/memory/qa-playbook.md`, or the path CLAUDE.md names). Missing:
    create it from `${CLAUDE_PLUGIN_ROOT}/skills/verify/playbook-template.md`.
 3. For each pending file whose issue PR was merged (`gh pr list --state
-   merged --search "#N in:body"`) - unmerged ones stay pending unless the
+   merged --search "<term> in:body"`, term from `flowctl.py spec ref N --search`) - unmerged ones stay pending unless the
    user says otherwise:
    - `## Setup` lines: append those the playbook does not already say.
    - Traps with an existing id (`T<n>`): apply the bump (`vista`, `última`,

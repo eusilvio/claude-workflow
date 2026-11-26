@@ -172,6 +172,21 @@ Atalhos que caem no orquestrador:
 /flow:implement 231 --agent     # issue já existe
 ```
 
+#### Modo local: sem issue no GitHub
+
+Para quem não quer issue: com `--local` (ou no repo onde rodou `flowctl.py spec init` uma vez), o contrato de cada item vira um arquivo `.flow/specs/<N>.md` no checkout principal, **fora do versionamento** (o `spec init` grava a pasta em `.git/info/exclude`, que não é commitado). O resto do pipeline não muda: spec, gate, worktree, implementer, QA, loop de correção e merge.
+
+```text
+/flow:run --backlog backlog/lote-1.md --local
+/flow:issue "..." --local --agent
+```
+
+- O número da spec começa em 7001 (`FLOW_SPEC_BASE`) e ocupa o lugar do número da issue: estado do `flowctl`, worktree, branch `feat/7001-...`, linha `ISSUE:7001`.
+- Decisões do implementer e relatórios de QA viram comentários dentro do próprio `.md`; o gate lê o corpo dele.
+- O PR continua existindo (review, CI e merge dependem dele) e leva `Flow-Spec: 7001` no lugar de `Closes #N`, mais o título e os critérios, porque o revisor só vê o PR. O merge encerra a spec.
+- Worktree nasce do `origin` e não tem arquivos não rastreados: todo estágio lê a spec do checkout principal via `flowctl.py spec ...`, de qualquer worktree.
+- Todos os estágios falam com o contrato só por `flowctl.py spec` (`body`, `view`, `qa`, `comment`, `edit`, `ref`, `close`), que atende issue do GitHub e spec local do mesmo jeito.
+
 Os estágios conversam por `SendMessage`: no round 2, o implementer ainda tem o código na cabeça e o QA ainda tem a evidência do FAIL. Ninguém recomeça do zero, e por isso um round de correção custa uma fração do primeiro.
 
 **Nenhum agente morre antes do merge.** Implementer e QA de cada item (partes incluídas) ficam vivos, parados e sem custo, até o `/flow:merge`: rodadas seguintes, modo headless e o gate do merge voltam aos mesmos agentes. Se o gate do `/flow:merge` acha um problema, ele devolve ao implementer que escreveu o código e retesta com o QA que já conhece a evidência. Agente novo só quando o antigo não existe mais (outra sessão).

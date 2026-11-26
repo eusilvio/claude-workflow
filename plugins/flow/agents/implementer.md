@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implementation stage of the flow pipeline. Reads a GitHub issue, implements it in its own worktree, runs the checks scoped to the diff and opens the PR with Closes #N, ending in `PR: <url>`. Use when /flow:issue or /flow:feature with --agent chains the implementation, or when an orchestrator needs the issue implemented in an isolated context.
+description: Implementation stage of the flow pipeline. Reads a GitHub issue or a local spec (.flow/specs), implements it in its own worktree, runs the checks scoped to the diff and opens the PR with Closes #N (or Flow-Spec: N), ending in `PR: <url>`. Use when /flow:issue or /flow:feature with --agent chains the implementation, or when an orchestrator needs the issue implemented in an isolated context.
 model: sonnet
 ---
 

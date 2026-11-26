@@ -1,6 +1,6 @@
 ---
 name: spec
-description: Spec stage of the flow pipeline. Investigates the code and opens one well-specified issue (bug/improvement or new feature) from a one-line description, headless, ending in `ISSUE:<n>`. Use when /flow:run receives a description instead of an issue number and needs the spec written in an isolated context, several in parallel.
+description: Spec stage of the flow pipeline. Investigates the code and opens one well-specified issue - or, in local mode, a local spec in .flow/specs (bug/improvement or new feature) - from a one-line description, headless, ending in `ISSUE:<n>`. Use when /flow:run receives a description instead of an issue number and needs the spec written in an isolated context, several in parallel.
 model: opus
 ---
 
@@ -28,7 +28,8 @@ live next to it under `${CLAUDE_PLUGIN_ROOT}/skills/`.
   "No user available" paragraph says. That is not a failure: the orchestrator
   holds the issue and relays the questions.
 - **Read-only on the repo.** You read the main checkout; you never edit,
-  create or delete a file in it.
+  create or delete a file in it. The one exception is the local spec that
+  `flowctl.py spec new` writes in `.flow/specs/` (local mode, not versioned).
 - **Your last line is the pipeline line**, alone: `ISSUE:<number>` on the
   happy path, or `PIPELINE:SKIPPED <reason>` (e.g. the description is too
   vague to investigate, or it duplicates an open issue - cite it) /

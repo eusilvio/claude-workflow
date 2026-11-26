@@ -175,6 +175,8 @@ def main():
             if rest[:1] == ["merge"]:
                 deny("Subagente nao faz merge (flowctl merge e do orquestrador com /flow:run --merge). "
                      "Entregue ate o PR aberto e termine com a linha `PR: <url>`.")
+            if rest[:2] == ["spec", "close"]:
+                deny("Subagente nao encerra spec. O merge (/flow:merge ou /flow:run --merge) encerra.")
 
         if in_subagent and toks[0] == "gh":
             joined = " ".join(toks)

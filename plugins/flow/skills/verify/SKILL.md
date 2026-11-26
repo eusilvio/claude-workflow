@@ -151,9 +151,15 @@ it. Your prompt then carries the `QAENV:UP` lines (`QAENV_WT`, `QAENV_SHA`,
 In ONE parallel message:
 ```
 gh repo view --json nameWithOwner,defaultBranchRef -q '[.nameWithOwner,.defaultBranchRef.name]|@tsv'
-gh issue view N --json number,title,body,labels
-gh pr list --state all --search "\"#N\" in:body" --json number,url,headRefName,baseRefName,state
+${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec body N
+${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec ref N --search
 ```
+`spec body` reads the GitHub issue or, in local mode, the local spec
+`.flow/specs/N.md` (no GitHub issue exists then - never call `gh issue ...`
+for it). Then find the PR searching the term `spec ref --search` printed
+(`#N`, or `Flow-Spec: N`):
+`gh pr list --state all --search "\"<term>\" in:body" --json number,url,headRefName,baseRefName,state`
+(skip it when your prompt already gives the PR).
 
 **Comments: never fetch the whole thread.** Previous QA reports are the single
 biggest context cost in this loop and re-reading round 1 in round 3 buys you
@@ -161,8 +167,8 @@ nothing. Fetch only the round count and the LAST round (header, table,
 defects):
 
 ```
-gh issue view N --json comments -q '[.comments[]|select(.body|startswith("## QA report"))]|length'
-gh issue view N --json comments -q '[.comments[]|select(.body|startswith("## QA report"))]|last.body' | sed -n '1,/### Not tested/p'
+${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec qa N --count
+${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec qa N | sed -n '1,/### Not tested/p'
 ```
 
 Rounds already run tells you where the 3-round cap stands. If it is 0 this is
@@ -202,7 +208,7 @@ into vague combined rows.
 
 **Escape check (label `bug` only).** If the body's `Origin:` line cites an
 earlier issue or PR, look up whether that earlier work got a `VERIFY:PASS`
-(`gh issue view <origin> --json comments -q '[.comments[]|select(.body|startswith("## QA report"))]|last.body' | head -3`).
+(`flowctl.py spec qa <origin> | head -3`).
 If it did, this bug **escaped a QA that passed**: note it - step 5 records why
 the probes missed it. That is the most valuable lesson this loop can learn.
 
@@ -235,7 +241,7 @@ resets a shared database runs as
 It waits while another issue holds the database (it prints who) and keeps
 the exit code of `<cmd>`.
 
-**Setup:** read the repo's QA playbook (`docs/brain/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`, or a path
+**Setup:** read the repo's QA playbook (`<brain>/qa-playbook.md`, legacy `docs/memory/qa-playbook.md`, or a path
 CLAUDE.md points to), plus every pending trap file in
 `$(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)` - traps other QA
 rounds learned that are not committed yet. Pending traps apply exactly like
@@ -247,6 +253,7 @@ seed data, endpoint map - reuse it instead of rediscovering) and
 `## Armadilhas de teste` (traps: what already fooled QA in this repo and the
 exact probe that tests it right). Keep the traps list at hand for step 3. It
 never holds an issue's success criteria.
+(`<brain>` = the directory `${CLAUDE_PLUGIN_ROOT}/scripts/brain.py dir` prints (`docs/brain/` by default; `.flow/brain/` of the main checkout for a local, unversioned brain).)
 
 **Checks:** run the repo's real checks - lint, typecheck, tests - scoped to
 the diff exactly as the `scoped-checks` skill defines (changed-file set from
@@ -369,10 +376,11 @@ behavior stays FAIL.
 
 ## 5. Report
 
-Post exactly ONE canonical QA comment, on the issue (`gh issue comment N -R
-$REPO`). **Do not duplicate the report on the PR.** The issue is the contract and
-the fix loop reads it there; duplicating the same report in two threads creates
-noise and two sources of truth.
+Post exactly ONE canonical QA comment, on the issue or local spec
+(`flowctl.py spec comment N --body-file <report.md>`). **Do not duplicate the
+report on the PR.** The issue (or spec) is the contract and the fix loop reads
+it there; duplicating the same report in two threads creates noise and two
+sources of truth.
 
 Use this shape, expanding the optional sections only when there is evidence for
 them:
@@ -457,7 +465,7 @@ $(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py playbook-dir)/<N>.md
 It lives in the repo's git dir: every worktree and every later QA round sees
 it immediately (step 2 reads it), and nothing of it enters a PR.
 `/flow:learn --playbook` promotes the pending files into the repo's playbook
-(`docs/brain/qa-playbook.md`, an existing legacy `docs/memory/qa-playbook.md`
+(`<brain>/qa-playbook.md`, an existing legacy `docs/memory/qa-playbook.md`
 stays where it is, or the path CLAUDE.md names) when the human decides.
 Never edit, commit or push the playbook from here.
 

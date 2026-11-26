@@ -195,7 +195,17 @@ def sync_rules() -> None:
     print(f"  GEMINI.md: {link(CLAUDE / 'CLAUDE.md', dest)}")
 
 
+def run_lint() -> None:
+    import subprocess, sys
+    lint = Path(__file__).resolve().parent / "skill-lint.py"
+    if lint.is_file():
+        r = subprocess.run([sys.executable, str(lint)])
+        if r.returncode != 0:
+            sys.exit(r.returncode)
+
+
 def main() -> None:
+    print("lint"); run_lint()
     print("limpeza"); cleanup()
     print("commands -> skills"); sync_commands()
     print("agents -> skills"); sync_agents()

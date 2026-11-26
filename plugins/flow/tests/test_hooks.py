@@ -417,6 +417,132 @@ class FlowCtl(unittest.TestCase):
         self.assertNotEqual(self.fc("backlog", b, "mark", "2", "x", "de novo", check=False).returncode, 0)
 
 
+class SpecStore(unittest.TestCase):
+    """Modo local: o contrato mora em .flow/specs/<N>.md do checkout principal, sem GitHub."""
+
+    def setUp(self):
+        self.state = tempfile.mkdtemp()
+        self.repo = git_repo("main")
+        self.addCleanup(shutil.rmtree, self.state)
+        self.addCleanup(shutil.rmtree, self.repo)
+        # sem gh no PATH: qualquer chamada ao GitHub falharia o teste
+        self.env = {**os.environ, "FLOW_STATE_DIR": self.state, "PATH": "/usr/bin:/bin"}
+
+    def fc(self, *args, stdin=None, cwd=None, check=True):
+        p = subprocess.run([sys.executable, FLOWCTL, *args], capture_output=True, text=True,
+                           cwd=cwd or self.repo, env=self.env, input=stdin)
+        if check and p.returncode != 0:
+            self.fail(f"flowctl {args} -> {p.returncode}: {p.stderr}")
+        return p
+
+    def new(self, title="Trava de estado", body="## Success criteria\n- [ ] A1 x\n  verify: `y` -> z\n"):
+        out = self.fc("spec", "new", "--title", title, "--labels", "enhancement", "--source", "b.md:3", stdin=body)
+        return out.stdout.split("\t")[0].split(":")[1]
+
+    def test_init_mode_and_exclude(self):
+        self.assertTrue(self.fc("spec", "mode").stdout.startswith("github"))
+        self.fc("spec", "init")
+        self.assertTrue(self.fc("spec", "mode").stdout.startswith("local"))
+        self.assertIn("/.flow/specs/", read(os.path.join(self.repo, ".git", "info", "exclude")))
+        self.fc("spec", "init")  # idempotente
+        self.assertEqual(read(os.path.join(self.repo, ".git", "info", "exclude")).count("/.flow/specs/"), 1)
+        n = self.new()
+        st = subprocess.run(["git", "status", "--porcelain"], cwd=self.repo, capture_output=True, text=True).stdout
+        self.assertNotIn(".flow", st)
+        self.assertEqual(n, "7001")
+        self.assertEqual(self.new("Outra"), "7002")
+
+    def test_view_comment_qa_edit_close(self):
+        self.fc("spec", "init")
+        n = self.new()
+        data = json.loads(self.fc("spec", "view", n, "--json").stdout)
+        self.assertEqual((data["number"], data["state"], data["local"]), (int(n), "OPEN", True))
+        self.assertEqual(data["labels"], [{"name": "enhancement"}])
+        self.fc("spec", "comment", n, stdin="decisao: usei X\n")
+        self.fc("spec", "comment", n, stdin="## QA report - round 1 @ abc1234\n\n**Verdict: FAIL**\n")
+        self.fc("spec", "comment", n, stdin="## QA report - round 2 @ def5678\n\n**Verdict: PASS**\n")
+        self.assertEqual(self.fc("spec", "qa", n, "--count").stdout.strip(), "2")
+        self.assertIn("round 2 @ def5678", self.fc("spec", "qa", n).stdout)
+        self.fc("spec", "edit", n, stdin="## Success criteria\n- [ ] A1 novo\n  verify: `y` -> z\n")
+        data = json.loads(self.fc("spec", "view", n, "--json").stdout)
+        self.assertIn("A1 novo", data["body"])
+        self.assertEqual(len(data["comments"]), 3)  # editar o corpo preserva os comentarios
+        self.assertIn("GATE:PASS", self.fc("gate", n).stdout)
+        self.fc("spec", "close", n, "entregue")
+        self.assertEqual(json.loads(self.fc("spec", "view", n, "--json").stdout)["state"], "CLOSED")
+        self.assertIn("issue esta CLOSED", self.fc("gate", n, check=False).stdout)
+
+    def test_ref_and_worktree_reads_main_checkout(self):
+        self.fc("spec", "init")
+        n = self.new()
+        self.assertEqual(self.fc("spec", "ref", n).stdout.strip(), f"Flow-Spec: {n}")
+        self.assertEqual(self.fc("spec", "ref", "12").stdout.strip(), "Closes #12")
+        self.assertEqual(self.fc("spec", "ref", "12", "--search").stdout.strip(), "#12")
+        wt = self.repo + "-wt"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", wt], cwd=self.repo, check=True)
+        self.addCleanup(shutil.rmtree, wt, True)
+        self.assertFalse(os.path.exists(os.path.join(wt, ".flow")))  # spec nao vai para o worktree
+        self.assertIn("Trava de estado", self.fc("spec", "body", n, cwd=wt).stdout + self.fc("spec", "view", n, cwd=wt).stdout)
+        self.fc("spec", "comment", n, stdin="do worktree\n", cwd=wt)
+        self.assertIn("do worktree", read(os.path.join(self.repo, ".flow", "specs", f"{n}.md")))
+
+    def test_qapart_post_goes_to_local_spec(self):
+        self.fc("spec", "init")
+        n = self.new()
+        self.fc("init", n)
+        self.fc("qapart", n, "set", "q1", "criteria=A1")
+        part = json.loads(self.fc("qapart", n, "show", "q1").stdout)
+        write(part["report_path"], "## Criteria\n| A1 | PASS | ok |\n")
+        out = self.fc("qapart", n, "merge", "sha=abc1234", "--post").stdout
+        self.assertIn("VERIFY:PASS", out)
+        self.assertIn("**Verdict: PASS**", self.fc("spec", "qa", n).stdout)
+
+    def test_subagent_cannot_close_spec(self):
+        self.assertTrue(denied({"tool_input": {"command": f"{FLOWCTL} spec close 7001 x"}, "agent_id": "x",
+                                "cwd": self.repo}))
+        self.assertFalse(denied({"tool_input": {"command": f"{FLOWCTL} spec comment 7001"}, "agent_id": "x",
+                                 "cwd": self.repo}))
+
+
+class LocalBrain(unittest.TestCase):
+    """Cerebro local: .flow/brain/ do checkout principal, fora do git, achado tambem de um worktree."""
+    BRAIN = os.path.join(ROOT, "scripts", "brain.py")
+
+    def setUp(self):
+        self.repo = git_repo("main")
+        self.addCleanup(shutil.rmtree, self.repo)
+        self.env = {k: v for k, v in os.environ.items() if k != "FLOW_BRAIN_DIR"}
+
+    def br(self, *args, cwd=None):
+        return subprocess.run([sys.executable, self.BRAIN, *args], capture_output=True, text=True,
+                              cwd=cwd or self.repo, env=self.env)
+
+    def test_local_brain_untracked_and_found_from_worktree(self):
+        self.assertTrue(self.br("dir").stdout.startswith("none"))
+        self.assertEqual(self.br("init", "--local").returncode, 0)
+        local = os.path.join(self.repo, ".flow", "brain")
+        self.assertEqual(self.br("dir").stdout.strip(), f"local\t{local}")
+        self.assertTrue(os.path.isfile(os.path.join(local, "INDEX.md")))
+        self.assertIn("/.flow/brain/", read(os.path.join(self.repo, ".git", "info", "exclude")))
+        st = subprocess.run(["git", "status", "--porcelain"], cwd=self.repo, capture_output=True, text=True).stdout
+        self.assertEqual(st.strip(), "")
+        write(os.path.join(local, "decisions", "x-regra.md"),
+              "---\ntype: decision\nsource: spec 7001\nanchors: [a.txt]\nupdated: 2099-01-01\n---\nRegra do desconto unico.\n")
+        write(os.path.join(local, "INDEX.md"), read(os.path.join(local, "INDEX.md")) + "\n- [x](decisions/x-regra.md)\n")
+        wt = self.repo + "-wt"
+        subprocess.run(["git", "worktree", "add", "-q", "--detach", wt], cwd=self.repo, check=True)
+        self.addCleanup(shutil.rmtree, wt, True)
+        self.assertEqual(self.br("dir", cwd=wt).stdout.strip(), f"local\t{local}")
+        self.assertIn("desconto unico", self.br("find", "desconto", cwd=wt).stdout)
+        chk = self.br("check", cwd=wt)
+        self.assertIn("1 notes, 0 to look at", chk.stdout)
+
+    def test_tracked_brain_wins(self):
+        self.br("init", "--local")
+        os.makedirs(os.path.join(self.repo, "docs", "brain"))
+        self.assertTrue(self.br("dir").stdout.startswith("tracked"))
+
+
 class Gate(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

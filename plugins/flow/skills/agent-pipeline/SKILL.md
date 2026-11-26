@@ -41,6 +41,28 @@ need to ask stops and reports instead.
 - **Files:** `run` does not start two issues that cite the same file
   (`flowctl.py overlap`).
 
+## Where the contract lives
+
+Each item's contract is a GitHub issue (default) or, in **local mode**, a
+local spec `.flow/specs/<n>.md` in the main checkout - not versioned (`spec
+init` lists it in `.git/info/exclude`), read from there even inside a
+worktree. Local mode is on when `flowctl.py spec mode` prints `local` (the
+directory exists) or the run got `--local`. The number of a local spec
+(from 7001 up) is used wherever an issue number would be: flowctl state,
+worktree `<repo>-wt/<n>`, branch `feat/<n>-...`, pipeline lines.
+
+Every stage reads and writes the contract through `flowctl.py spec`, never
+through `gh issue` directly, so the same steps serve both modes:
+
+| Need | Command |
+|---|---|
+| body / whole record | `spec body <n>` / `spec view <n> --json` |
+| last QA report / round count | `spec qa <n>` / `spec qa <n> --count` |
+| comment (decisions, QA report) | `spec comment <n>` (stdin or `--body-file`) |
+| rewrite the body (gate answers) | `spec edit <n> --body-file <f>` |
+| PR body line / PR search term | `spec ref <n>` / `spec ref <n> --search` |
+| close (merge only, never a subagent) | `spec close <n> <note>` |
+
 ## The named agents
 
 | Stage | `subagent_type` | Model | Prompt starts with | Ends with |
@@ -64,7 +86,7 @@ Helpers any stage may call for cheap, checkable work (both read-only, haiku):
 
 | Line | Meaning |
 |---|---|
-| `ISSUE:<n>` | issue opened |
+| `ISSUE:<n>` | issue opened (or local spec created, in local mode) |
 | `PR: <url>` | PR opened, ready for QA |
 | `VERIFY:PASS` | QA green - ready to merge |
 | `VERIFY:FAIL` | QA red - fix round |
