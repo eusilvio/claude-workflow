@@ -313,7 +313,11 @@ def serve_run():
                 "pr": r.get("pr", ""), "verdict": r.get("verdict", ""), "title": titles.get(n, ""),
                 "progress": progress.get(n), "qa": qa.get(n), "live": live_url(r),
                 "parts": ({"done": sum(1 for x in r["slices"].values() if x.get("state") == "done"),
-                           "total": len(r["slices"])} if r.get("slices") else None)}
+                           "total": len(r["slices"])} if r.get("slices") else None),
+                "slices": [{"id": k, "role": v.get("role"), "state": v.get("state"), "brief": v.get("brief", "")}
+                           for k, v in (r.get("slices") or {}).items()],
+                "qaparts": [{"id": k, "scope": v.get("scope", "part"), "state": v.get("state"), "brief": v.get("brief", "")}
+                            for k, v in (r.get("qa_parts") or {}).items()]}
 
     def snapshot():
         with lock:

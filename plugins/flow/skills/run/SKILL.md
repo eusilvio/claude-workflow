@@ -1,7 +1,7 @@
 ---
 name: run
 description: Orchestrate the flow pipeline for one or many items - existing issues (#N), descriptions (fix:/feat:) or a backlog file. Writes specs through flow:spec, gates each issue, schedules implement + QA in parallel without file overlap, runs the fix/QA loop and stops every item at "ready to merge" or with the reason it needs a human. Never merges.
-argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--jobs K] [--parts P] [--no-slice] [--headless] [--realtime]
+argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--jobs K] [--parts P] [--no-slice] [--auto] [--headless] [--realtime]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/qa-live.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Grep, Glob, Agent, SendMessage, AskUserQuestion
 model: opus
 ---
@@ -58,7 +58,20 @@ Arguments:
   own live page, linked from the office), and on later rounds remind the QA
   agent to keep emitting events. Never stop the office server at the end; it
   exits by itself. Ignored with `--headless` (nobody to watch).
+- `--auto` - the user accepts your recommendations: **never call
+  `AskUserQuestion`**. At every point where you would ask (open decisions at
+  the gate, a criterion that cannot be fixed in code, spec-suspect, anything
+  else), take the option you would mark "(Recommended)", record it where the
+  question would have been answered (step 2 says how for the gate; otherwise
+  a comment on the issue starting `Decisão automática (--auto):` with the
+  question, the options and the choice) and go on. Every such choice goes in
+  the final report under "Decidido no --auto", so the user can reverse it
+  before `/flow:merge`. What `--auto` does NOT change: the chain still stops
+  at `ready`, never merges, and a `NEEDS USER:` that needs something only a
+  human has (a credential, an account, a payment) still stops the item.
+  `--agent` in the arguments is a leftover of the stage skills: ignore it.
 - `--headless` - no user and no notifications (`claude -p`, `pipeline.sh`).
+  Implies `--auto` for every choice that has a recommendation.
   Changes how stages are spawned (step 4) and what happens at gates (step 2).
 
 In ONE parallel message:
@@ -114,7 +127,16 @@ open. It prints `WARN` / `FAIL` lines and `GATE:PASS`.
     `gh api -X PATCH repos/$REPO/issues/<n> -F body=@<file>` - never
     `gh issue edit`, it breaks on projectCards), then rerun the gate. Several
     issues waiting on answers: ask while the others already run.
-  - **headless** - `$F done <n> skipped`, `note="open-decisions"`; the
+  - **`--auto`** - do not ask. For each unresolved item take the
+    recommendation the issue proposes ("Proposta", "Recommended", the
+    spec's default) or, when it proposes none, your own, and write it into
+    the body as `Recommended resolution: (auto, <YYYY-MM-DD>) <choice>` the
+    same way as above; then rerun the gate. A `NEEDS USER:` item: decide it
+    the same way when it is a product choice; when it needs something only a
+    human has (credential, account, payment, a legal sign-off), the item is
+    `$F done <n> skipped` + `note="needs-user: <what>"`.
+  - **headless** - as `--auto`, except an item with no recommendation
+    anywhere is `$F done <n> skipped`, `note="open-decisions"`; the
     questions go to the final report.
 - FAIL on missing criteria -> `$F done <n> blocked`, `note="no-criteria"`.
   An issue that cannot fail cannot pass; the spec has to be fixed.
@@ -431,6 +453,9 @@ user come first.
   literal next command `/flow:merge <pr-number>`.
 - **Needs you**: each skipped/blocked item with the reason and, for open
   decisions, the questions themselves.
+- **Decidido no --auto** (only with `--auto`): every choice you made for the
+  user - issue, question, choice, where it was recorded - so they can
+  reverse any of them before `/flow:merge`.
 - **Failed**: each with what is red and where the log is.
 - Specs that never became issues, with the reason.
 - Worktrees left behind (`$WT_SH ls`): ready items keep theirs (issue WT and

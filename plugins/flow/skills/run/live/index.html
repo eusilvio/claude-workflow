@@ -212,7 +212,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
   // ---------------------------------------------------------------- agentes
   const items = new Map();
   const SECTOR_OF = { queued: "gate", spec: "spec", implement: "implement", qa: "qa", fix: "fix", ready: "ready", blocked: "blocked", skipped: "blocked", failed: "blocked" };
-  function makeAgent(n) {
+  const badgeColor = n => new T.Color().setHSL(((n * 67) % 360) / 360, 0.75, 0.6).getHex();
+  function makeAgent(n, scale = 1) {
     const g = new T.Group();
     const bodyMat = new T.MeshLambertMaterial({ color: COL.clay }), darkMat = new T.MeshLambertMaterial({ color: COL.clayD });
     const body = box(1.15, 0.75, 0.85, bodyMat, 0, 0.82, 0, g);
@@ -221,8 +222,10 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     const legs = [-0.4, -0.14, 0.14, 0.4].map(x => box(0.15, 0.45, 0.15, darkMat, x, 0.22, 0, g));
     const ring = new T.Mesh(new T.RingGeometry(0.85, 1, 28), new T.MeshBasicMaterial({ color: 0xe6e9f2, side: T.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; ring.visible = false; g.add(ring);
-    const tag = textSprite([], { w: 256, h: 112, sx: 2.3 }); tag.position.y = 2.2; g.add(tag);
-    [body, ...arms, ...legs].forEach(m => m.userData.n = n);
+    const badge = box(0.4, 0.16, 0.04, badgeColor(n), 0, 0.62, 0.44, g, false);
+    const tag = textSprite([], { w: 256, h: 112, sx: scale < 1 ? 1.5 / scale : 2.3 }); tag.position.y = 2.2; g.add(tag);
+    [body, badge, ...arms, ...legs].forEach(m => m.userData.n = n);
+    g.scale.setScalar(scale);
     scene.add(g);
     return { g, body, bodyMat, darkMat, arms, legs, ring, tag, tagStr: "" };
   }
@@ -236,7 +239,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     arr[idx] = it.n; it.sector = sector;
     const base = slots[idx % slots.length], extra = Math.floor(idx / slots.length) * 0.5;
     const [x, z, face] = [base[0] + extra, base[1] + extra, base[2]];
-    it.face = face;
+    it.face = face; it.home = [x, z]; it.crewOn = false;
     if (!it.a) return;
     if (instant) { it.a.g.position.set(x, 0, z); it.a.g.rotation.y = face; it.path = []; return; }
     const p = it.a.g.position, lane = 0.6;
@@ -245,13 +248,68 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
   function ensure(n, instant) {
     let it = items.get(n);
     if (!it) {
-      it = { n, stage: "queued", round: 0, note: "", pr: "", verdict: "", title: "", progress: null, qa: null, live: "", waitOn: [], user: false, path: [], face: Math.PI, sector: null, jump: 0, shake: 0, leaving: false };
+      it = { n, stage: "queued", round: 0, note: "", pr: "", verdict: "", title: "", progress: null, qa: null, live: "", waitOn: [], user: false, path: [], face: Math.PI, sector: null, jump: 0, shake: 0, leaving: false, slices: {}, qaparts: {}, crew: new Map() };
       items.set(n, it);
       if (scene) { it.a = makeAgent(n); if (!instant) it.a.g.position.set(DOOR[0], 0, DOOR[1]); }
     }
     return it;
   }
-  function removeItem(it) { freeSlot(it); if (it.a) scene.remove(it.a.g); items.delete(it.n); }
+  function removeItem(it) { freeSlot(it); if (it.a) scene.remove(it.a.g); for (const m of it.crew.values()) { if (m.a) scene.remove(m.a.g); if (m.desk) scene.remove(m.desk.g); } it.crew.clear(); items.delete(it.n); }
+
+  // ---------------------------------------------------------------- equipe (um boneco por agente das partes)
+  const CREW_OFF = { 1: [0], 2: [-0.6, 0.6], 3: [-1.05, 0, 1.05], 4: [-1.4, -0.47, 0.47, 1.4] };
+  const CREW_ROW = 2.1; // fileira de mesinhas na frente das mesas grandes
+  function makeMiniDesk(kind, x, z) {
+    const g = new T.Group(); g.position.set(x, 0, z);
+    box(0.82, 0.5, 0.5, kind === "qa" ? 0x3e4c76 : COL.desk, 0, 0.25, 0, g);
+    box(0.88, 0.04, 0.56, kind === "qa" ? 0x5a6a9a : COL.deskTop, 0, 0.52, 0, g);
+    box(0.06, 0.22, 0.06, COL.metal, 0, 0.65, -0.12, g);
+    box(0.6, 0.38, 0.05, COL.metal, 0, 0.9, -0.14, g);
+    const screen = box(0.52, 0.31, 0.02, screenMat(), 0, 0.9, -0.11, g, false);
+    box(0.4, 0.03, 0.16, COL.metal, 0, 0.55, 0.1, g, false);
+    scene.add(g); return { g, screen };
+  }
+  function route(p, x, z) { const lane = 0.6; return (p.z > lane) === (z > lane) ? [[x, z]] : [[p.x, lane], [x, lane], [x, z]]; }
+  function crewWanted(it) {
+    if (it.stage === "implement") return Object.values(it.slices).map(s => ({ key: "impl:" + s.id, id: s.id, kind: "impl", state: s.state, brief: s.brief || "", role: s.role }));
+    if (it.stage === "qa" || it.stage === "fix") return it.stage === "qa" ? Object.values(it.qaparts).map(q => ({ key: "qa:" + q.id, id: q.id, kind: "qa", state: q.state, brief: q.brief || (q.scope === "int" ? "checks globais" : ""), role: q.scope })) : [];
+    return [];
+  }
+  function syncCrew(it, instant) {
+    if (!it.a || !it.home || it.leaving) return;
+    const want = crewWanted(it), keys = new Set(want.map(w => w.key));
+    for (const [k, m] of it.crew) if (!keys.has(k)) { scene.remove(m.a.g); if (m.desk) scene.remove(m.desk.g); it.crew.delete(k); }
+    const offs = CREW_OFF[Math.min(4, want.length)] || [];
+    want.forEach((w, i) => {
+      let m = it.crew.get(w.key);
+      const fresh = !m;
+      if (fresh) { m = { key: w.key, path: [], talk: null, a: makeAgent(it.n, 0.62) }; it.crew.set(w.key, m); }
+      m.a.tag.position.y = 2.3 + (i % 2) * 1.1;
+      Object.assign(m, w);
+      const off = offs[i] ?? ((i % 4) - 1.5) * 0.93, row = CREW_ROW + (i >= 4 ? 1.3 : 0);
+      const tx = it.home[0] + off, tz = it.home[1] + row;
+      if (!m.desk) m.desk = makeMiniDesk(w.kind, tx, tz - 0.62);
+      else m.desk.g.position.set(tx, 0, tz - 0.62);
+      m.face = it.face;
+      const pos = m.a.g.position;
+      if (fresh) { if (instant) { pos.set(tx, 0, tz); m.a.g.rotation.y = it.face; } else { pos.copy(it.a.g.position); m.path = route(pos, tx, tz); } }
+      else if (Math.hypot(pos.x - tx, pos.z - tz) > 0.05 && !m.path.length) m.path = route(pos, tx, tz);
+    });
+    // o lider (coordenador da issue / integrador) fica no PC dele; a equipe ganha uma fileira de mesinhas
+  }
+  const CREW_TXT = {
+    impl: { planned: "na fila", running: "programando", done: "pronta ✓", failed: "falhou" },
+    qa: { planned: "na fila", running: "testando", done: "terminou ✓", blocked: "bloqueou" },
+  };
+  function crewTag(it, m) {
+    if (m.talk && m.talk.until > Date.now()) return [m.talk.label, "#e6c8ff"];
+    if (m.path.length) return ["chegando…", "#8d97b3"];
+    let txt = CREW_TXT[m.kind][m.state] || m.state;
+    if (m.kind === "impl" && m.state === "planned" && it.slices.p0 && it.slices.p0.state !== "done" && m.id !== "p0") txt = "aguarda contrato";
+    if (m.state === "running" && m.brief) txt = m.brief.slice(0, 22);
+    const col = ["failed", "blocked"].includes(m.state) ? "#ff6470" : m.state === "done" ? "#4fd18b" : m.state === "planned" ? "#8d97b3" : m.kind === "qa" ? "#9cc8ff" : "#f0a183";
+    return [txt, col];
+  }
   function addReadyBox() {
     if (!readyStack) return;
     const i = readyStack.children.length;
@@ -268,6 +326,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     if (d.qa) it.qa = d.qa;
     if (d.live !== undefined) it.live = d.live;
     if (d.parts !== undefined) it.parts = d.parts;
+    if (Array.isArray(d.slices)) it.slices = Object.fromEntries(d.slices.map(x => [x.id, x]));
+    if (Array.isArray(d.qaparts)) it.qaparts = Object.fromEntries(d.qaparts.map(x => [x.id, x]));
     if (it.stage === "done") { it.leaving = true; freeSlot(it); it.sector = null; if (it.a) { const p = it.a.g.position; it.path = (p.z > 0.6) ? [[DOOR[0], DOOR[1]]] : [[p.x, 0.6], [DOOR[0], 0.6], [DOOR[0], DOOR[1]]]; } else removeItem(it); return; }
     if (prev !== it.stage) { it.waitOn = []; if (it.stage !== "queued") it.user = false; }
     setSector(it, SECTOR_OF[it.stage] || "gate", instant);
@@ -275,6 +335,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
       if (it.stage === "ready") { it.jump = 1; addReadyBox(); }
       if (["blocked", "failed", "skipped"].includes(it.stage)) it.shake = 1;
     }
+    syncCrew(it, instant);
   }
   function onEvent(ev) {
     switch (ev.type) {
@@ -316,6 +377,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
       case "qapart": {
         const it = ensure(ev.issue, false);
         it.qaParts = { done: ev.done, total: ev.total };
+        it.qaparts[ev.part] = { id: ev.part, scope: ev.scope, state: ev.state, brief: ev.brief || (it.qaparts[ev.part] || {}).brief || "" };
+        syncCrew(it, false);
         const txt = { planned: "planejada", running: "começou", done: "terminou", blocked: "bloqueou" }[ev.state] || ev.state;
         log(`#${ev.issue} QA parte ${ev.part} ${txt} · ${ev.done}/${ev.total}`, ev.state === "blocked" ? "bad" : ev.state === "done" ? "ok" : "dim");
         break;
@@ -324,15 +387,18 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         const it = ensure(ev.issue, false);
         const who = r => String(r || "").replace(/^impl/, "impl").replace(/^qa/, "QA");
         const verb = { ask: "pergunta", answer: "responde", reply: "responde o relatório" }[ev.kind] || ev.kind;
-        it.talk = { label: `💬 ${who(ev.from)} → ${who(ev.to)}`, until: Date.now() + 7000 };
-        it.jump = Math.max(it.jump, 0.4);
+        const bubble = { label: `💬 → ${who(ev.to)}`, until: Date.now() + 7000 };
+        const m = it.crew.get(String(ev.from));
+        if (m) { m.talk = bubble; } else { it.talk = bubble; it.jump = Math.max(it.jump, 0.4); }
         log(`#${ev.issue} ${who(ev.from)} ${verb} ${who(ev.to)}: ${(ev.text || "").slice(0, 160)}`, "user");
         break;
       }
       case "slice": {
         const it = ensure(ev.issue, false);
-        if (ev.state === "cleared") { it.parts = null; log(`#${ev.issue} sem corte: um implementador`, "dim"); break; }
+        if (ev.state === "cleared") { it.parts = null; it.slices = {}; syncCrew(it, false); log(`#${ev.issue} sem corte: um implementador`, "dim"); break; }
         it.parts = { done: ev.done, total: ev.total };
+        it.slices[ev.slice] = { id: ev.slice, role: ev.role, state: ev.state, brief: ev.brief || (it.slices[ev.slice] || {}).brief || "" };
+        syncCrew(it, false);
         const role = ev.role === "contract" ? "contrato" : "parte";
         const txt = { planned: "planejada", running: "começou", done: "pronta", failed: "falhou" }[ev.state] || ev.state;
         log(`#${ev.issue} ${role} ${ev.slice} ${txt} · ${ev.done}/${ev.total}`, ev.state === "failed" ? "bad" : ev.state === "done" ? "ok" : "dim");
@@ -380,9 +446,12 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
       <dl><dt>situação</dt><dd class="nt"></dd><dt>PR</dt><dd class="pr">—</dd><dt>rodada QA</dt><dd>${it.round || "—"}</dd>
       <dt>worktree</dt><dd>${p ? `${p.commits} commits · ${p.files} arquivos` : "—"}</dd>
       <dt>partes</dt><dd>${it.parts && it.parts.total ? `${it.parts.done} de ${it.parts.total} prontas` : "um implementador"}</dd>
+      <dt>equipe</dt><dd class="crew">—</dd>
       <dt>QA</dt><dd>${q ? `${q.pass} PASS · ${q.fail} FAIL · ${q.unverified} UNV${q.running ? " · testando " + q.running : ""}` : "—"}</dd></dl>
       <div class="qa-mini">${cells.map(s => `<span class="${s}"></span>`).join("")}</div>
       ${it.live ? `<a class="btn open" target="_blank" rel="noopener">Abrir QA ao vivo</a>` : `<button class="open" type="button" disabled>QA ao vivo desligado</button>`}`;
+    const crewTxt = [...Object.values(it.slices).map(x => `${x.id} ${CREW_TXT.impl[x.state] || x.state}`), ...Object.values(it.qaparts).map(x => `${x.id} ${CREW_TXT.qa[x.state] || x.state}`)].join(" · ");
+    d.querySelector(".crew").textContent = crewTxt || "—";
     d.querySelector(".ttl").textContent = it.title; d.querySelector(".nt").textContent = noteOf(it) || "—";
     if (/^https:\/\/github\.com\//.test(it.pr)) { const a = document.createElement("a"); a.href = it.pr; a.target = "_blank"; a.rel = "noopener"; a.textContent = it.pr.replace(/^https:\/\/github\.com\//, ""); const dd = d.querySelector(".pr"); dd.textContent = ""; dd.appendChild(a); }
     if (it.live && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(it.live)) d.querySelector("a.open").href = it.live;
@@ -399,8 +468,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     const p = it.progress, q = it.qa;
     return ({
       queued: ["na fila", "#8d97b3"], spec: ["escrevendo a spec", "#c4cbe0"],
-      implement: [it.parts && it.parts.total ? `equipe · ${it.parts.done}/${it.parts.total} partes` : p ? `programando · ${p.commits}c ${p.files}a` : "programando", "#f0a183"],
-      qa: [it.qaParts && it.qaParts.total && it.qaParts.done < it.qaParts.total ? `QA em equipe · ${it.qaParts.done}/${it.qaParts.total}` : q && q.total ? `testando · ${q.pass + q.fail + q.unverified}/${q.total}` : `testando · rodada ${it.round}`, "#9cc8ff"],
+      implement: [Object.keys(it.slices).length ? (Object.values(it.slices).every(x => ["done", "failed"].includes(x.state)) ? "integrando" : `coordena · ${Object.values(it.slices).filter(x => x.state === "done").length}/${Object.keys(it.slices).length} partes`) : p ? `programando · ${p.commits}c ${p.files}a` : "programando", "#f0a183"],
+      qa: [Object.keys(it.qaparts).length ? `coordena QA · ${Object.values(it.qaparts).filter(x => ["done", "blocked"].includes(x.state)).length}/${Object.keys(it.qaparts).length}` : q && q.total ? `testando · ${q.pass + q.fail + q.unverified}/${q.total}` : `testando · rodada ${it.round}`, "#9cc8ff"],
       fix: [`corrigindo · rodada ${it.round}`, "#f2c14e"], ready: ["pronto p/ merge", "#4fd18b"],
       blocked: ["bloqueado", "#ff6470"], failed: ["falhou", "#ff6470"], skipped: ["pulado", "#ff6470"],
     })[it.stage] || [it.stage, "#c4cbe0"];
@@ -416,7 +485,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         const r = renderer.domElement.getBoundingClientRect();
         const m = new T.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
         const ray = new T.Raycaster(); ray.setFromCamera(m, camera);
-        const hit = ray.intersectObjects([...items.values()].filter(i => i.a).map(i => i.a.g), true).find(h => h.object.userData.n);
+        const hit = ray.intersectObjects([...items.values()].flatMap(i => [i.a, ...[...i.crew.values()].map(m => m.a)]).filter(Boolean).map(a => a.g), true).find(h => h.object.userData.n);
         if (hit) { sel = hit.object.userData.n; renderBoard(); renderDetail(); }
       }
       drag = null;
@@ -450,6 +519,25 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         a.ring.visible = sel === it.n;
         const [txt, col] = tagFor(it), k = txt + col;
         if (k !== a.tagStr) { a.tagStr = k; a.tag.userData.draw([{ text: "#" + it.n, font: "700 44px 'Pixelify Sans', monospace", color: "#ffe2d4", y: 34 }, { text: txt, font: "500 24px 'IBM Plex Sans', sans-serif", color: col, y: 84 }]); }
+        for (const m of it.crew.values()) {
+          const ca = m.a, cp = ca.g.position; let cw = false;
+          if (m.path.length) {
+            const [tx, tz] = m.path[0], dx = tx - cp.x, dz = tz - cp.z, dist = Math.hypot(dx, dz), v = 3.4 * dt;
+            if (dist <= v) { cp.x = tx; cp.z = tz; m.path.shift(); } else { cp.x += dx / dist * v; cp.z += dz / dist * v; ca.g.rotation.y = Math.atan2(dx, dz); cw = true; }
+          } else { let r = m.face - ca.g.rotation.y; r = Math.atan2(Math.sin(r), Math.cos(r)); ca.g.rotation.y += r * Math.min(1, dt * 8); }
+          const busy = !cw && m.state === "running", ph2 = t * 10 + it.n + m.key.length;
+          ca.legs.forEach((l, i) => { l.rotation.x = cw && !reduce ? Math.sin(ph2 + (i % 2) * Math.PI) * 0.6 : 0; });
+          ca.arms[0].position.y = 0.78 + (busy && !reduce ? Math.max(0, Math.sin(t * 14 + ph2)) * 0.14 : 0);
+          ca.arms[1].position.y = 0.78 + (busy && !reduce ? Math.max(0, Math.sin(t * 14 + ph2 + Math.PI)) * 0.14 : 0);
+          cp.y = busy && !reduce ? Math.abs(Math.sin(t * 7 + ph2)) * 0.04 : 0;
+          const cbad = ["failed", "blocked"].includes(m.state);
+          ca.bodyMat.color.setHex(cbad ? COL.blocked : m.kind === "qa" ? 0x6f9bd8 : COL.clay);
+          ca.darkMat.color.setHex(cbad ? 0x7a3d44 : m.kind === "qa" ? 0x4a6fa8 : COL.clayD);
+          ca.ring.visible = sel === it.n;
+          if (m.desk) { const on = busy; m.desk.screen.material.emissive.setHex(on ? (m.kind === "qa" ? COL.pass : COL.glow) : m.state === "done" ? 0x1d4a33 : 0x000000); m.desk.screen.material.emissiveIntensity = on ? (reduce ? 0.7 : 0.5 + Math.abs(Math.sin(t * 6 + ph2)) * 0.5) : 0.6; }
+          const [ct, cc] = crewTag(it, m), ck = ct + cc;
+          if (ck !== ca.tagStr) { ca.tagStr = ck; ca.tag.userData.draw([{ text: `#${it.n}·${m.id}`, font: "700 40px 'Pixelify Sans', monospace", color: "#ffe2d4", y: 34 }, { text: ct, font: "500 26px 'IBM Plex Sans', sans-serif", color: cc, y: 84 }]); }
+        }
       }
       for (const sector of ["implement", "qa", "fix", "spec"]) (screens[sector] || []).forEach((m, i) => {
         const n = occupied[sector][i], it = n != null && items.get(n);

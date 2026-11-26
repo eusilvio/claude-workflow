@@ -14,7 +14,8 @@ use it everywhere below. If the arguments contain `--auto`, you are in
 mode changes steps 2 and 5 as described there; everything else is identical.
 
 If the arguments contain `--agent`, do NOT implement here. Invoke the `Skill`
-tool with skill `flow:run` and args `#N` (never read its file and follow it
+tool with skill `flow:run` and args `#N` plus any `--auto`, `--realtime`,
+`--jobs`/`--parts`/`--no-slice` from your own arguments (never read its file and follow it
 inline: this skill runs on Sonnet, and the orchestrator must run on the Opus
 its own frontmatter pins): the orchestrator gates the issue, spawns `flow:implementer` and
 `flow:qa` in the issue's worktree, runs the fix/QA loop and stops at "ready to

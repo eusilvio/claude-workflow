@@ -360,6 +360,7 @@ def cmd_slice(n, args):
             sid = rest[0]
             sl = data["slices"][sid]
             emit_run({"type": "slice", "issue": int(n), "slice": sid, "role": sl.get("role"), "state": sl.get("state"),
+                      "brief": sl.get("brief", ""),
                       "done": sum(1 for x in data["slices"].values() if x.get("state") == "done"),
                       "total": len(data["slices"])})
             print(json.dumps(sl, ensure_ascii=False))
@@ -580,6 +581,7 @@ def cmd_qapart(n, args):
             return
         p = data["qa_parts"][rest[0]]
         emit_run({"type": "qapart", "issue": int(n), "part": p["id"], "state": p.get("state"),
+                  "scope": p.get("scope", "part"), "brief": p.get("brief", ""),
                   "done": sum(1 for x in data["qa_parts"].values() if x.get("state") in ("done", "blocked")),
                   "total": len(data["qa_parts"])})
         print(json.dumps(p, ensure_ascii=False))

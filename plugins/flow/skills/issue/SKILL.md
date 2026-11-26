@@ -1,7 +1,7 @@
 ---
 name: issue
 description: Investigate the codebase and open a well-specified issue for a change to existing code (bug or improvement). With --agent, chains implementation + QA as background subagents in a dedicated worktree.
-argument-hint: <short problem description> [--agent]
+argument-hint: <short problem description> [--agent [--auto] [--realtime]]
 allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Write, Skill
 ---
 
@@ -10,7 +10,7 @@ Do NOT write code. Your only output is the issue.
 
 Description: $ARGUMENTS
 
-If the arguments contain `--agent`, strip that token from the description and
+If the arguments contain `--agent` (and `--auto`, `--realtime`, ...), strip those tokens from the description and
 run step 7 after opening the issue.
 
 Your time budget is the implementer's time budget: every ambiguity you leave
@@ -185,7 +185,8 @@ ISSUE:<number>
 
 You wrote the spec; you do not drive the implementation by hand. Hand the
 issue to the orchestrator by invoking the `Skill` tool with skill `flow:run`
-and args `#<number>` (add `--headless` when `AskUserQuestion` is unavailable,
+and args `#<number>` plus any `--auto`, `--realtime`, `--parts`,
+`--no-slice` from your own arguments (add `--headless` when `AskUserQuestion` is unavailable,
 e.g. under `claude -p`). Invoke it, do not read its file and follow it
 inline: the skill pins the orchestrator to Opus, reading the file would keep
 your current model. It gates the
