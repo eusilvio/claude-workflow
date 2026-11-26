@@ -1,7 +1,7 @@
 ---
 name: run
 description: Orchestrate the flow pipeline for one or many items - existing issues (#N), descriptions (fix:/feat:) or a backlog file. Writes specs through flow:spec, gates each issue, schedules implement + QA in parallel without file overlap, runs the fix/QA loop and stops every item at "ready to merge" or with the reason it needs a human. With --merge, squash-merges each item whose QA passed clean and removes its worktrees.
-argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--jobs K] [--parts P] [--no-slice] [--auto] [--merge] [--headless] [--realtime] [--agents K]
+argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--local] [--jobs K] [--parts P] [--no-slice] [--auto] [--merge] [--headless] [--realtime] [--agents K]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/live.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Grep, Glob, Agent, SendMessage, AskUserQuestion, Skill
 model: opus
 ---
@@ -46,6 +46,12 @@ Arguments:
 - `--backlog <file>` - read pending items with
   `$F backlog <file> pending` (`line<TAB>kind<TAB>description`); remember the
   line of each item to mark it at the end.
+- `--local` - no GitHub issues: each item's contract is a local spec in
+  `.flow/specs/<n>.md` of the main checkout, not versioned. Run `$F spec init`
+  once now. A repo where `$F spec mode` already prints `local` works the same
+  without the flag. Every read and write of an item's contract in this run
+  goes through `$F spec ...` (`body`, `qa`, `edit`, `comment`), which serves
+  issues and local specs alike - so never call `gh issue ...` directly here.
 - `--jobs K` - maximum items in implement/QA at the same time (default 3).
 - `--parts P` - maximum implementers working on ONE issue at the same time
   when you split it (default 4; step 3.5). `--no-slice` - never split, neither
@@ -109,6 +115,10 @@ Agent(subagent_type: "flow:spec", description: "Spec: <short>",
       prompt: "Arguments for the feature skill: `<description>`")    # feat:
 ```
 
+In local mode append ` --local` to the arguments and, for a backlog item,
+the line `Backlog source: <file>:<line>` to the prompt (it goes into the
+spec's `--source`).
+
 **With `--realtime`**, a spec has no issue number yet and the office only
 draws items in `flowctl`: register a placeholder per description *before*
 spawning its spec - `$F init 9000<k> stage=spec kind=<fix|feat> note="spec:
@@ -125,7 +135,7 @@ each report take the last line and the `FILE:` lines:
   final report (and mark the backlog line `?` or `!`).
 
 For existing issues: `$F init <n> stage=queued`, then read the body once
-(`gh issue view <n> --json body -q .body`) and register every repo path it
+(`$F spec body <n>`) and register every repo path it
 cites with `$F files <n> ...` (paths in backticks or `path:line` form).
 
 ## 2. Gate each issue before it costs an implementation
@@ -141,8 +151,8 @@ open. It prints `WARN` / `FAIL` lines and `GATE:PASS`.
     unresolved items (your recommendation first, marked "(Recommended)").
     Write the answers into the issue body as `Recommended resolution:` lines
     (write the new body to a file under `$F dir`, then
-    `gh api -X PATCH repos/$REPO/issues/<n> -F body=@<file>` - never
-    `gh issue edit`, it breaks on projectCards), then rerun the gate. Several
+    `$F spec edit <n> --body-file <file>` - it patches the GitHub issue
+    through the REST API, or rewrites the local spec), then rerun the gate. Several
     issues waiting on answers: ask while the others already run.
   - **`--auto`** - do not ask. For each unresolved item take the
     recommendation the issue proposes ("Proposta", "Recommended", the
@@ -471,7 +481,9 @@ When every part is `pair=pass|blocked` or `failed`:
 1. Integrator (`--integrate`): one implementer in the issue WT (a **new** one,
    or the p0 owner if still alive - cheaper, it knows the contract). Because
    shared regions are pre-split the merge of part branches is mostly
-   mechanical; its prompt adds "Live mode". `$F set <n> impl_agent=<id>`,
+   mechanical; its prompt adds "Live mode". The integrator only joins the
+   parts and opens the PR - no lint/typecheck/tests/builds: the `int` QA runs
+   them next. `$F set <n> impl_agent=<id>`,
    `$F busy <n> add impl`. On `PR: <url>`: `$F busy <n> rm impl`, step 5 table
    (`PR:`), remove part worktrees as 3.5.5.
 2. `$F qa-env <n> up branch=<pr-branch>` (shared env, step 4) and ONE `int`
@@ -532,7 +544,7 @@ Read the LAST line of the report.
 **Fix round** (round `r` just failed):
 
 1. Read the QA comment once:
-   `gh issue view <n> --json comments -q '[.comments[]|select(.body|startswith("## QA report"))]|last.body'`.
+   `$F spec qa <n>`.
 2. **Decide whether another round is worth it.** Stop with
    `$F set <n> note="spec-suspect: <criterion>"` and `$F done <n> blocked`
    when any of these holds - a loop that will not converge only burns
@@ -583,7 +595,7 @@ a question yourself, and never rephrase one: the point is that the two who
 know talk.
 
 After every terminal state: mark the backlog line when the item came from
-one (`$F backlog <file> mark <line> <x|?|!> "<#n, pr-url or reason>"` -
+one (`$F backlog <file> mark <line> <x|?|!> "<#n or spec n, pr-url or reason>"` -
 `x` ready, `?` skipped/blocked, `!` failed), then go back to step 3: a slot
 or a file just freed up.
 
@@ -633,7 +645,7 @@ that fail get a fresh agent, as below.
   commits in this worktree: continue from them"); when all are done,
   integrate as step 3.5 says.
 - `implement` with no PR yet: `gh pr list --head <branch> --state open` (or
-  search `"#<n>" in:body`). PR found -> treat as `PR:` and go to QA. None ->
+  search `"<term>" in:body`, term from `$F spec ref <n> --search`). PR found -> treat as `PR:` and go to QA. None ->
   spawn a fresh implementer in the same WT (`$WT_SH path <n>`); the prompt
   adds "A previous run may have left commits in this worktree: continue from
   them, do not start over."
