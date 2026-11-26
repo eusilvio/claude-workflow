@@ -71,6 +71,8 @@ Helpers any stage may call for cheap, checkable work (both read-only, haiku):
 | `VERIFY:BLOCKED <reason>` | QA could not grade - human decides |
 | `PIPELINE:SKIPPED <reason>` | stage refused to run (open decisions, spec mismatch) |
 | `PIPELINE:FAILED <reason>` | a check went red, or no verdict |
+| `WAIT: <peer> <what>` | live mode only: the stage messaged its pair directly and ends its turn waiting for the answer |
+| `QAPART:<PASS\|FAIL\|BLOCKED> <id> <sha>` | live mode: end of a pair, also sent to `main` by `SendMessage` |
 
 Only the last line counts. A `SubagentStop` hook sends a stage back to work
 when its line is missing. `SKIPPED` and `BLOCKED` are terminal: a human has
@@ -139,6 +141,41 @@ row per FAIL row and defect: `fixed in <sha>` / `disputed: <reproduction>` /
 `not reproducible: <what I ran>`. The orchestrator logs it (`talk ... reply`)
 and pastes it verbatim into the QA's re-verify message; QA answers every
 `disputed` row with fresh evidence in its next report.
+
+## Live pairs (`/flow:run --realtime`)
+
+In live mode the bridge is replaced by direct pairs: every sliced part has
+`impl:p<k>` <-> `qa:q<k>` and the integrator `impl` <-> `qa:int`; an unsliced
+item is one pair. The orchestrator introduces the two (each gets the other's
+agentId) and from then on they `SendMessage(to: <agentId>)` each other:
+
+- QA FAIL -> QA sends its FAIL rows **verbatim** to the implementer that wrote
+  the code; it fixes on the part branch, pushes and answers with `## Resposta
+  ao QA` + sha; QA re-verifies. 3 rounds per pair, then `blocked` with the
+  reason. The orchestrator never relays FAIL rows and never fixes.
+- Both log every message with `flowctl.py talk <n> <from> <to>
+  <fail|fixed|ask|answer|pass> "<text>"` (speech bubbles in the office) and
+  keep `slice`/`qapart state`, `pair=` and `busy` current
+  (`flowctl.py busy <n> add|rm <role>`; sub-agents with `flowctl.py agent <n>
+  start|stop <explorer|log-reader>`).
+- A resumed agent's completion is delivered to whoever resumed it, **not** to
+  the orchestrator. So the end of a pair is always reported explicitly: QA
+  `SendMessage(to: "main")` with `QAPART:<X> <id> <sha>` and writes the state in
+  flowctl. Between messages an agent's last line is `WAIT: <peer> <what>`.
+- Needs outside a part's paths/regions are an `ASK:` to the orchestrator (the
+  one relayed case): it goes to the contract owner, who adds it to the contract
+  branch; parts rebase.
+- Self-sufficient parts: the contract (p0) installs all dependencies, creates
+  per-part stubs and root barrels, and splits unsplittable shared files into
+  `@flow-part <id> begin/end` regions with 3+ lines between them;
+  `flowctl.py slice <n> regions <id>` checks that a part only touched its
+  paths and regions.
+- Load: heavy commands run through `flowctl.py heavy -- <cmd>` (semaphore,
+  `FLOW_HEAVY_SLOTS`, default nproc/4); `--agents K` (default 6) caps agents
+  working at once, resting ones do not count.
+- Models are not reported by agents: `flowctl.py models` reads them from the
+  `model:` frontmatter of `agents/*.md` (orchestrator: its own session model,
+  `live.py start --model`), and the office labels each figure with it.
 
 ## Where the automation ends - not negotiable
 

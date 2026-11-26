@@ -35,6 +35,25 @@ overlap/gate gravam sozinhos os eventos do run em <dir>/run-live.jsonl.
   flowctl.py slice <N> ls [--json]        partes da issue
   flowctl.py slice <N> check              partes que disputam o mesmo caminho (exit 1 se houver)
   flowctl.py slice <N> clear              apaga o corte (volta a um implementador so)
+  flowctl.py slice <N> regions <id> [--base REF] [--branch REF]
+                                          modo vivo: o diff da branch da parte so pode tocar os caminhos dela e o
+                                          interior das regioes "@flow-part <id> begin/end" dos arquivos compartilhados
+                                          (exit 1 se tocar fora)
+  flowctl.py slice <N> regions --lint [--ref REF]
+                                          confere as regioes do repo: begin/end pareados e >=3 linhas entre regioes
+  flowctl.py busy <N> add|rm|ls [<papel>] quem esta trabalhando agora (impl:p1, qa:q1, impl, qa, ...); atomico
+  flowctl.py models                       JSON papel -> modelo, lido do frontmatter `model:` de agents/*.md (e da skill run
+                                          para o orquestrador); o escritorio mostra o modelo em cada figura
+  flowctl.py meta set k=v ... | get [k]   metadados do run (model=<modelo da sessao do orquestrador>)
+  flowctl.py agent <N> start|stop <papel> [model=<m>]
+                                          anuncia um sub-agente que um estagio acabou de subir (explorer, log-reader...):
+                                          vira a entrada "papel@modelo" em busy; modelo padrao = o da definicao
+  flowctl.py capacity [--max K]           agentes trabalhando agora em todas as issues (padrao K=FLOW_AGENTS ou 6);
+                                          "CAPACITY used/max free=<n>", exit 1 se cheio (agente em repouso nao conta)
+  flowctl.py heavy [--timeout S] [--as <papel>] -- <cmd ...>
+                                          comando pesado (suite completa, tsc -b, build, lighthouse) segurando um de
+                                          FLOW_HEAVY_SLOTS vagas (padrao max(1, nproc//4)); quem espera aparece
+                                          como "esperando" no escritorio
   flowctl.py qapart <N> set <id> criteria=C1,C2 [scope=part|int] [brief=...]
                                           parte do QA (orquestrador divide os criterios; int = checks globais + resto)
   flowctl.py qapart <N> state <id> <planned|running|done|blocked> [k=v ...]
@@ -44,9 +63,10 @@ overlap/gate gravam sozinhos os eventos do run em <dir>/run-live.jsonl.
                                           junta os relatorios parciais do round num QA report unico, posta na
                                           issue com --post e termina com a linha VERIFY:*
   flowctl.py agents <N>                   agentes vivos da issue (impl, qa, partes) para SendMessage: "<papel> <id>"
-  flowctl.py talk <N> <de> <para> <ask|answer|reply> <texto>
-                                          registra uma mensagem da ponte implementador <-> QA (o orquestrador
-                                          repassa); ask acima de 2 por round e remetente sai 3 com ASK-LIMIT
+  flowctl.py talk <N> <de> <para> <ask|answer|reply|fail|fixed|pass> <texto>
+                                          registra uma mensagem implementador <-> QA (a ponte; no modo vivo os dois
+                                          se falam direto e registram aqui); ask acima de 2 por round e remetente
+                                          sai 3 com ASK-LIMIT
   flowctl.py qa-env <N> up branch=<pr-branch>
                                           sobe UMA vez o ambiente de QA da issue (worktree do PR, build, app no ar)
                                           pela receita do repo (.flow/qa-env.sh); os agentes de QA so testam.
@@ -82,6 +102,11 @@ TERMINAL = {"ready", "blocked", "skipped", "failed", "done"}
 PORT_BASE = int(os.environ.get("FLOW_PORT_BASE", "3900"))
 PORT_STEP = 10
 MAX_SLOTS = 50
+# arquivos que nenhuma parte pode ser dona num corte comum: ficam com o integrador
+# (no modo vivo o contrato ja os reparte em regioes, ver `slice regions`)
+SHARED_HINT = ("package.json", "pnpm-lock", "package-lock", "yarn.lock", "bun.lock", "bun.lockb",
+               "pnpm-workspace", "tsconfig", "biome.json", ".eslintrc", "eslint.config")
+DEFAULT_AGENTS = 6
 
 
 def die(msg, code=2):
@@ -245,6 +270,8 @@ def cmd_ls(show_all=False):
         if r.get("slices") and r.get("stage") in ("implement", "spec"):
             sl = r["slices"].values()
             tail = f"{tail} [partes {sum(1 for x in sl if x.get('state') == 'done')}/{len(r['slices'])}]".strip()
+        if r.get("busy"):
+            tail = f"{tail} [trabalhando: {r['busy']}{' | esperando: ' + r['waiting'] if r.get('waiting') else ''}]".strip()
         print(f"{'#' + str(r.get('issue')):>6}  {r.get('stage', '?'):<9} {r.get('round', 0):>3}  {ports:<9}  {tail}")
 
 
@@ -278,7 +305,9 @@ def emit_run(ev):
 
 def emit_stage(data):
     emit_run({"type": "stage", "issue": data.get("issue"), "stage": data.get("stage"), "round": data.get("round", 0),
-              "note": data.get("note", ""), "pr": data.get("pr", ""), "verdict": data.get("verdict", "")})
+              "note": data.get("note", ""), "pr": data.get("pr", ""), "verdict": data.get("verdict", ""),
+              "busy": [x for x in str(data.get("busy", "")).split(",") if x],
+              "waiting": [x for x in str(data.get("waiting", "")).split(",") if x]})
 
 
 def _norm_path(p):
@@ -317,11 +346,11 @@ def cmd_slice(n, args):
                 slices[sid] = cur
             else:
                 if len(rest) < 2:
-                    die("slice state <id> <planned|running|done|failed> [k=v ...]")
+                    die("slice state <id> <planned|running|done|failed|blocked> [k=v ...]")
                 sid, st = rest[0], rest[1]
                 if sid not in slices:
                     die(f"parte {sid} nao existe na issue {n}")
-                if st not in ("planned", "running", "done", "failed"):
+                if st not in ("planned", "running", "done", "failed", "blocked"):
                     die(f"estado invalido: {st}")
                 slices[sid]["state"] = st
                 slices[sid].update(parse_kv(rest[2:]))
@@ -330,7 +359,7 @@ def cmd_slice(n, args):
             sid = rest[0]
             sl = data["slices"][sid]
             emit_run({"type": "slice", "issue": int(n), "slice": sid, "role": sl.get("role"), "state": sl.get("state"),
-                      "brief": sl.get("brief", ""),
+                      "brief": sl.get("brief", ""), "pair": sl.get("pair", ""),
                       "done": sum(1 for x in data["slices"].values() if x.get("state") == "done"),
                       "total": len(data["slices"])})
             print(json.dumps(sl, ensure_ascii=False))
@@ -338,6 +367,8 @@ def cmd_slice(n, args):
             emit_run({"type": "slice", "issue": int(n), "slice": None, "state": "cleared", "done": 0, "total": 0})
             print(f"#{n}: corte apagado")
         return
+    if action == "regions" and "--lint" in rest:
+        slice_regions(n, {}, {}, rest)
     data = load(n)
     if data is None:
         die(f"issue {n} sem estado", 1)
@@ -362,8 +393,12 @@ def cmd_slice(n, args):
         for sl in slices.values():
             print(f"{sl['id']:<6} {sl.get('role', 'part'):<8} {sl.get('state', '?'):<8} "
                   f"{','.join(sl.get('criteria', [])) or '-':<24} {', '.join(sl.get('paths', []))}")
+    elif action == "regions":
+        slice_regions(n, data, slices, rest)
     elif action == "check":
         parts = [(k, [_norm_path(p) for p in v.get("paths", [])]) for k, v in slices.items()]
+        roles = {k: v.get("role", "part") for k, v in slices.items()}
+        live = str(data.get("live", "")) in ("1", "true", "yes")
         bad = []
         for i, (a, pa) in enumerate(parts):
             for b, pb in parts[i + 1:]:
@@ -371,7 +406,7 @@ def cmd_slice(n, args):
                     for y in pb:
                         if _covers(x, y) or _covers(y, x):
                             bad.append(f"{a} x {b}\t{x} <-> {y}")
-            for x in pa:
+            for x in pa if not live and roles.get(a) != "contract" else []:
                 if any(h in x.split("/")[-1] for h in SHARED_HINT):
                     bad.append(f"{a}\t{x} e arquivo compartilhado: fica com o integrador")
         for l in bad:
@@ -381,6 +416,303 @@ def cmd_slice(n, args):
         sys.exit(1 if bad else 0)
     else:
         die(f"acao desconhecida: slice {action}")
+
+
+
+# ---------------------------------------------------------------- modo vivo: regioes
+REGION_RE = re.compile(r"@flow-part\s+(\S+)\s+(begin|end)\b")
+REGION_GAP = 3
+
+
+def _regions(text):
+    """{parte: [(linha_begin, linha_end)]} (1-based) e erros de pareamento."""
+    out, errs, open_ = {}, [], {}
+    for i, line in enumerate(text.splitlines(), 1):
+        m = REGION_RE.search(line)
+        if not m:
+            continue
+        pid, kind = m.groups()
+        if kind == "begin":
+            if pid in open_:
+                errs.append(f"linha {i}: regiao {pid} aberta de novo (begin sem end na linha {open_[pid]})")
+            open_[pid] = i
+        else:
+            if pid not in open_:
+                errs.append(f"linha {i}: end da regiao {pid} sem begin")
+            else:
+                out.setdefault(pid, []).append((open_.pop(pid), i))
+    errs += [f"linha {ln}: regiao {pid} sem end" for pid, ln in open_.items()]
+    return out, errs
+
+
+def _gap_errors(regs):
+    spans = sorted((b, e, pid) for pid, rs in regs.items() for b, e in rs)
+    errs = []
+    for (b1, e1, p1), (b2, e2, p2) in zip(spans, spans[1:]):
+        if b2 - e1 - 1 < REGION_GAP:
+            errs.append(f"regioes {p1} (fim {e1}) e {p2} (inicio {b2}) com menos de {REGION_GAP} linhas entre elas")
+    return errs
+
+
+def _hunks(repo, base, branch, path):
+    r = git("diff", "-U0", f"{base}...{branch}", "--", path, cwd=repo)
+    out = []
+    for m in re.finditer(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", r.stdout, re.M):
+        out.append((int(m.group(1)), int(m.group(2)) if m.group(2) is not None else 1))
+    return out
+
+
+def slice_regions(n, data, slices, rest):
+    repo = os.getcwd()
+    opt = {}
+    flags, pos = {}, []
+    i = 0
+    while i < len(rest):
+        if rest[i] in ("--base", "--branch", "--ref") and i + 1 < len(rest):
+            flags[rest[i]] = rest[i + 1]
+            i += 2
+        else:
+            pos.append(rest[i])
+            i += 1
+    if "--lint" in pos:
+        ref = flags.get("--ref", "HEAD")
+        g = git("grep", "-l", "@flow-part", ref, cwd=repo)
+        bad = []
+        for f in [l.split(":", 1)[-1] for l in g.stdout.splitlines() if l]:
+            txt = git("show", f"{ref}:{f}", cwd=repo).stdout
+            regs, errs = _regions(txt)
+            bad += [f"{f}: {e}" for e in errs + _gap_errors(regs)]
+        for l in bad:
+            print(l)
+        if not bad:
+            print("REGIONS:OK")
+        sys.exit(1 if bad else 0)
+    if not pos:
+        die("slice regions <id> [--base REF] [--branch REF]  |  slice regions --lint [--ref REF]")
+    sid = pos[0]
+    if sid not in slices:
+        die(f"parte {sid} nao existe na issue {n}", 1)
+    sl = slices[sid]
+    issue_branch = data.get("branch", "")
+    contract = slices.get("p0") or {}
+    base = flags.get("--base") or sl.get("base") or contract.get("sha") or (f"origin/{issue_branch}" if issue_branch else "")
+    branch = flags.get("--branch") or sl.get("branch") or (f"{issue_branch}--{sid}" if issue_branch else "HEAD")
+    if not base:
+        die("sem base: passe --base REF (a issue ainda nao tem branch nem contrato)")
+    own = [_norm_path(p) for p in sl.get("paths", [])]
+    d = git("diff", "--name-only", f"{base}...{branch}", cwd=repo)
+    if d.returncode != 0:
+        die(f"git diff {base}...{branch} falhou: {d.stderr.strip()}", 2)
+    bad, checked = [], 0
+    for f in [l for l in d.stdout.splitlines() if l]:
+        checked += 1
+        if any(_covers(p, f) for p in own):
+            continue
+        txt = git("show", f"{branch}:{f}", cwd=repo)
+        if txt.returncode != 0:
+            bad.append(f"{f}\tapagado fora dos caminhos de {sid}")
+            continue
+        regs, errs = _regions(txt.stdout)
+        mine = regs.get(sid, [])
+        if not mine:
+            bad.append(f"{f}\tfora dos caminhos de {sid} e sem regiao '@flow-part {sid}' (peca ao dono do contrato: ASK:)")
+            continue
+        for e in errs:
+            bad.append(f"{f}\t{e}")
+        for start, cnt in _hunks(repo, base, branch, f):
+            last = start + max(cnt, 1) - 1
+            ok = any((b < start and last < e) if cnt else (b <= start < e) for b, e in mine)
+            if not ok:
+                bad.append(f"{f}:{start}\tmudanca fora da regiao de {sid}")
+        base_txt = git("show", f"{base}:{f}", cwd=repo).stdout
+        if _regions(base_txt)[0].get(sid) is None:
+            bad.append(f"{f}\ta regiao de {sid} nao existe no contrato (base): quem a criou foi a parte")
+        bad += [f"{f}\t{e}" for e in _gap_errors(regs)]
+    for l in bad:
+        print(l)
+    if not bad:
+        print(f"SLICE:REGIONS:OK {sid} ({checked} arquivo(s) no diff)")
+    sys.exit(1 if bad else 0)
+
+
+# ---------------------------------------------------------------- modo vivo: busy, capacity, heavy
+def _csv(v):
+    return [x for x in str(v or "").split(",") if x]
+
+
+def _set_csv(n, field, op, who):
+    """Adiciona/remove <who> de um campo csv da issue sob lock. Devolve a lista nova."""
+    with _Guard():
+        data = load(n)
+        if data is None:
+            die(f"issue {n} sem estado - rode init antes")
+        cur = _csv(data.get(field))
+        if op == "add" and who not in cur:
+            cur.append(who)
+        elif op == "rm":
+            cur = [x for x in cur if x != who]
+        data[field] = ",".join(cur)
+        save(n, data)
+    emit_stage(data)
+    return cur
+
+
+def cmd_busy(n, args):
+    if not args or args[0] not in ("add", "rm", "ls"):
+        die("busy <N> add|rm|ls [<papel>]")
+    if args[0] == "ls":
+        data = load(n) or {}
+        print(data.get("busy", ""))
+        return
+    if len(args) < 2:
+        die("busy <N> add|rm <papel>")
+    print(",".join(_set_csv(n, "busy", args[0], args[1])))
+
+
+def working_count():
+    return sum(len(_csv(r.get("busy"))) for r in all_runs() if r.get("stage") in ACTIVE)
+
+
+def cmd_capacity(args):
+    mx = int(os.environ.get("FLOW_AGENTS", DEFAULT_AGENTS))
+    if args[:1] == ["--max"] and len(args) > 1:
+        mx = int(args[1])
+    used = working_count()
+    print(f"CAPACITY {used}/{mx} free={max(0, mx - used)}")
+    sys.exit(0 if used < mx else 1)
+
+
+def heavy_slots():
+    env = os.environ.get("FLOW_HEAVY_SLOTS")
+    if env and env.isdigit() and int(env) > 0:
+        return int(env)
+    return max(1, (os.cpu_count() or 4) // 4)
+
+
+def cmd_heavy(rest):
+    timeout, who = 3600.0, os.environ.get("FLOW_AGENT", "")
+    while rest and rest[0] in ("--timeout", "--as"):
+        if len(rest) < 2:
+            die(f"{rest[0]} precisa de valor")
+        if rest[0] == "--timeout":
+            timeout = float(rest[1])
+        else:
+            who = rest[1]
+        rest = rest[2:]
+    if rest[:1] == ["--"]:
+        rest = rest[1:]
+    if not rest:
+        die("uso: flowctl.py heavy [--timeout S] [--as <papel>] -- <cmd ...>")
+    slots, lockdir = heavy_slots(), os.path.join(state_dir(), "locks")
+    issue = os.environ.get("FLOW_ISSUE", "")
+    issue = issue if issue.isdigit() else ""
+    start, announced, fh = time.time(), False, None
+    try:
+        while fh is None:
+            for i in range(slots):
+                f = open(os.path.join(lockdir, f"heavy.{i}.lock"), "w")
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    fh = f
+                    break
+                except BlockingIOError:
+                    f.close()
+            if fh is not None:
+                break
+            if not announced:
+                sys.stderr.write(f"flowctl: {slots} vaga(s) pesada(s) ocupada(s), aguardando...\n")
+                if issue and who and load(issue):
+                    _set_csv(issue, "waiting", "add", who)
+                announced = True
+            if time.time() - start > timeout:
+                die("timeout esperando vaga pesada", 75)
+            time.sleep(1.5)
+    finally:
+        if announced and issue and who and load(issue):
+            _set_csv(issue, "waiting", "rm", who)
+    try:
+        rc = subprocess.call(rest)
+    finally:
+        fcntl.flock(fh, fcntl.LOCK_UN)
+        fh.close()
+    sys.exit(rc)
+
+
+# ---------------------------------------------------------------- modelos por papel
+ROLE_FILES = {"impl": "implementer", "qa": "qa", "spec": "spec", "explorer": "explorer", "log-reader": "log-reader"}
+
+
+def _frontmatter_model(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            head = fh.read(2000)
+    except OSError:
+        return ""
+    m = re.match(r"---\n(.*?)\n---", head, re.S)
+    mm = re.search(r"^model:\s*(\S+)", m.group(1), re.M) if m else None
+    return mm.group(1) if mm else ""
+
+
+def meta_path():
+    return os.path.join(state_dir(), "run-meta.json")
+
+
+def load_meta():
+    try:
+        with open(meta_path(), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def role_models():
+    """papel -> modelo, sempre lido das definicoes (muda la, muda aqui). 'orchestrator' = modelo real da sessao
+    (meta model=) ou, sem ele, o da skill run."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    out = {}
+    for role, f in ROLE_FILES.items():
+        mod = _frontmatter_model(os.path.join(root, "agents", f + ".md"))
+        if mod:
+            out[role] = mod
+    orch = load_meta().get("model") or _frontmatter_model(os.path.join(root, "skills", "run", "SKILL.md"))
+    if orch:
+        out["orchestrator"] = orch
+    return out
+
+
+def cmd_models():
+    print(json.dumps(role_models(), ensure_ascii=False, indent=2))
+
+
+def cmd_meta(args):
+    if not args or args[0] not in ("set", "get"):
+        die("meta set k=v ... | get [k]")
+    meta = load_meta()
+    if args[0] == "set":
+        meta.update(parse_kv(args[1:]))
+        with open(meta_path(), "w", encoding="utf-8") as fh:
+            json.dump(meta, fh, ensure_ascii=False)
+        emit_run({"type": "models", "models": role_models()})
+    elif len(args) > 1:
+        print(meta.get(args[1], ""))
+        return
+    print(json.dumps(meta, ensure_ascii=False))
+
+
+def cmd_agent(n, args):
+    if len(args) < 2 or args[0] not in ("start", "stop"):
+        die("agent <N> start|stop <papel> [model=<m>]")
+    op, role = args[0], args[1]
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]+", role):
+        die(f"papel invalido: {role}")
+    model = parse_kv(args[2:]).get("model") or role_models().get(role.split(":")[0], "")
+    entry = f"{role}@{model}" if model else role
+    if op == "stop":  # tira com ou sem o modelo
+        _set_csv(n, "busy", "rm", entry)
+        _set_csv(n, "busy", "rm", role)
+    else:
+        _set_csv(n, "busy", "add", entry)
+    print(entry)
 
 
 QA_PART_PORTS = 3  # pares API/WEB extras por issue: +4/+5, +6/+7, +8/+9 (int usa +1/+2)
@@ -799,10 +1131,10 @@ def cmd_agents(n):
 
 def cmd_talk(n, args):
     if len(args) < 4:
-        die("talk <N> <de> <para> <ask|answer|reply> <texto>")
+        die("talk <N> <de> <para> <ask|answer|reply|fail|fixed|pass> <texto>")
     frm, to, kind, text = args[0], args[1], args[2], " ".join(args[3:])
-    if kind not in ("ask", "answer", "reply"):
-        die("talk: tipo deve ser ask, answer ou reply")
+    if kind not in ("ask", "answer", "reply", "fail", "fixed", "pass"):
+        die("talk: tipo deve ser ask, answer, reply, fail, fixed ou pass")
     with _Guard():
         data = load(n)
         if data is None:
@@ -1235,6 +1567,18 @@ def main(argv):
         cmd_done(need(0), args[1] if len(args) > 1 else "done")
     elif cmd == "rm":
         cmd_rm(need(0))
+    elif cmd == "models":
+        cmd_models()
+    elif cmd == "meta":
+        cmd_meta(args)
+    elif cmd == "agent":
+        cmd_agent(need(0), args[1:])
+    elif cmd == "busy":
+        cmd_busy(need(0), args[1:])
+    elif cmd == "capacity":
+        cmd_capacity(args)
+    elif cmd == "heavy":
+        cmd_heavy(args)
     elif cmd == "locked":
         cmd_locked(need(0), args[1:])
     elif cmd == "files":

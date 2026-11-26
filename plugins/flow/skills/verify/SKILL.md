@@ -1,7 +1,7 @@
 ---
 name: verify
 description: QA an issue's PR by exercising the running app against the issue's success criteria, in a worktree of the PR branch, and post the QA report. Never grades by reading the diff.
-argument-hint: <issue-number> [--auto] [--part <id>]
+argument-hint: <issue-number> [--auto] [--part <id>] [--peer <agentId>]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(curl:*), Bash(cd:*), Bash(mkdir:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Write, Edit, Grep, Glob, Skill, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*)
 ---
 
@@ -66,6 +66,45 @@ evidence, re-verify rules - with these differences:
 - **Last line:** `QAPART:PASS <id>`, `QAPART:FAIL <id>` or
   `QAPART:BLOCKED <id> <reason>` - not a `VERIFY:` line; the merged verdict
   is the orchestrator's.
+
+## Live mode part QA (`--peer <agentId>`, `flowctl.py get N live` = 1)
+
+Under `/flow:run --realtime` you are paired with the implementer that wrote
+your part (`--peer` is its agent id; your role is `qa:<id>`, `FLOW_ISSUE=N`).
+You test a **part branch** in your own worktree (`WT=`), alone, as soon as
+the part is done: no shared QA environment (that is for scope `int`), no
+global checks, only the `verify:` commands and probes of your criteria on
+that branch - which typechecks and passes its tests standalone by contract.
+Announce: `$F busy N add qa:<id>` while working, `rm` when you rest; heavy
+commands (full suite, `tsc -b`, builds, lighthouse) as `FLOW_ISSUE=N
+FLOW_AGENT=qa:<id> $F heavy -- <cmd>`, scoped checks outside it.
+
+The loop, directly with your implementer (`SendMessage(to: <peer>)`), each
+message logged with `$F talk N qa:<id> <impl role> <fail|ask|pass> "<text>"`:
+1. Write the partial report (Part mode) and `$F qapart N state <id> running`.
+2. All PASS -> go to the end below.
+3. Any FAIL/defect -> `SendMessage(to: <peer>)` with your FAIL rows and
+   defects **verbatim, with their evidence**, `$F slice N state <part>
+   pair=fail`, and end your turn with `WAIT: <impl role> fix of <criteria>`.
+   The implementer's reply arrives as a message (its completion is delivered
+   to you, not to the orchestrator): `git pull` the part branch, re-verify
+   per the re-verify rules (every failed criterion from scratch, every
+   `disputed` row with fresh evidence, passed criteria touching the same
+   code). Back to step 2.
+4. **Cap: 3 rounds.** A third FAIL = `blocked` with the reason
+   (`qa-loop-exhausted` or the dispute).
+5. **End of the pair:** `$F slice N state <part> pair=<pass|fail|blocked>`,
+   `$F qapart N state <id> done` (`blocked note=<reason>`), `$F busy N rm
+   qa:<id>`, then **`SendMessage(to: "main")`** with
+   `QAPART:PASS|FAIL|BLOCKED <id> <sha tested>` (+ one line of reason on
+   BLOCKED/FAIL), and make that same text your last line. The orchestrator
+   may never see a resumed agent's completion; the message and the flowctl
+   state are what it reads. You stay alive afterwards (the integrator or a
+   merge gate may ask you something).
+
+For the `int` QA of an integrated PR the same loop runs against the
+integrator, with the shared environment and the global checks of Part mode.
+A part that is not live (no `--peer`) behaves as Part mode says.
 
 ## Shared QA environment (`QAENV`)
 

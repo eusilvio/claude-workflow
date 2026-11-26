@@ -31,6 +31,15 @@ When your prompt carries `QAENV:UP` lines (or `qapart show` a
 boot, test against those URLs and treat that worktree as read-only (verify
 skill, section Shared QA environment).
 
+## Live mode (`/flow:run --realtime`)
+
+With `--peer <agentId>` in your arguments you are paired with the implementer
+of one part: test its branch alone, send FAIL rows straight to it
+(`SendMessage`), re-verify its fixes, cap 3 rounds, and report the pair's end
+to the orchestrator with `SendMessage(to: "main")` plus
+`flowctl.py slice/qapart state` (verify skill, section Live mode part QA).
+While waiting for your peer your last line is `WAIT: <peer> <what>`.
+
 ## Hard rules
 
 - **You work in the worktree.** If the prompt carries `WT=<path>`, use it;

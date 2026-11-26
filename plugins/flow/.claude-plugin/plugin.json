@@ -1,6 +1,6 @@
 {
   "name": "flow",
-  "version": "2.15.0",
+  "version": "2.16.0",
   "description": "Issue -> implement -> QA -> merge. Each stage runs in its own context: whoever writes the spec does not implement, whoever implements does not grade. Merge is always human.",
   "author": { "name": "Silvio Campos", "url": "https://github.com/eusilvio" },
   "repository": "https://github.com/eusilvio/claude-workflow",

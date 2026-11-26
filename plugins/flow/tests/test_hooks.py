@@ -153,6 +153,12 @@ class VerdictGuard(unittest.TestCase):
         self.assertEqual(self.rc("flow:implementer", "x", "ASK: qual o comando exato?"), 0)
         self.assertEqual(self.rc("flow:qa", "x", "ASK:"), 2)
 
+    def test_wait_line_live_mode(self):
+        self.assertEqual(self.rc("flow:qa", "x", "FAIL rows enviadas\nWAIT: impl:p1 correcao do C4"), 0)
+        self.assertEqual(self.rc("flow:implementer", "x", "WAIT: qa:q1 reteste"), 0)
+        self.assertEqual(self.rc("flow:qa", "x", "WAIT:"), 2)
+        self.assertEqual(self.rc("flow:spec", "x", "WAIT: x y"), 2)
+
     def test_fallback_detection(self):
         self.assertEqual(self.rc("", "Arguments for the verify skill: `3 --auto`", "sem linha"), 2)
         self.assertEqual(self.rc("general-purpose", "compare flow:qa com outro QA", "sem linha"), 0)
@@ -268,6 +274,138 @@ class FlowCtl(unittest.TestCase):
         self.fc("init", "8")
         self.assertEqual(self.fc("qa-env", "8", "show", check=False).returncode, 1)
         self.assertEqual(self.fc("qa-env", "8", "up", "branch=x", check=False).returncode, 1)
+
+    # ---- modo vivo (--realtime)
+    def test_slice_check_shared_hint(self):
+        self.fc("init", "30", "stage=implement")
+        self.fc("slice", "30", "set", "p1", "role=part", "paths=packages/a/,package.json", "criteria=C1")
+        self.fc("slice", "30", "set", "p2", "role=part", "paths=packages/b/", "criteria=C2")
+        p = self.fc("slice", "30", "check", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertNotIn("NameError", p.stderr)
+        self.assertIn("arquivo compartilhado", p.stdout)
+        self.fc("set", "30", "live=1")  # contrato ja repartiu os compartilhados em regioes
+        self.assertEqual(self.fc("slice", "30", "check", check=False).returncode, 0)
+
+    def test_busy_waiting_and_capacity(self):
+        self.fc("init", "31", "stage=implement")
+        self.fc("init", "32", "stage=qa")
+        self.fc("busy", "31", "add", "impl:p1")
+        self.fc("busy", "31", "add", "qa:q1")
+        self.fc("busy", "31", "add", "qa:q1")  # idempotente
+        self.fc("busy", "32", "add", "impl")
+        self.assertEqual(self.fc("get", "31", "busy").stdout.strip(), "impl:p1,qa:q1")
+        self.assertEqual(self.fc("capacity", "--max", "4").stdout.split()[1], "3/4")
+        self.assertEqual(self.fc("capacity", "--max", "3", check=False).returncode, 1)
+        self.fc("busy", "31", "rm", "qa:q1")  # repouso nao conta
+        self.assertEqual(self.fc("capacity", "--max", "3", check=False).returncode, 0)
+        self.fc("set", "31", "busy=impl,qa:q1")
+        self.assertEqual(self.fc("busy", "31", "ls").stdout.strip(), "impl,qa:q1")
+
+    def test_busy_in_office_events(self):
+        open(os.path.join(self.state, "run-live.on"), "w").close()
+        self.fc("init", "33")
+        self.fc("set", "33", "busy=impl,qa:q1")
+        last = [json.loads(l) for l in read(os.path.join(self.state, "run-live.jsonl")).splitlines()][-1]
+        self.assertEqual(last["busy"], ["impl", "qa:q1"])
+
+    def test_heavy_semaphore(self):
+        marker = os.path.join(self.state, "h")
+        cmd = (f"import time\nopen('{marker}','a').write('s')\ntime.sleep(0.7)\nopen('{marker}','a').write('e')")
+        env = {**os.environ, "FLOW_STATE_DIR": self.state, "FLOW_HEAVY_SLOTS": "1"}
+        procs = [subprocess.Popen([sys.executable, FLOWCTL, "heavy", "--", sys.executable, "-c", cmd],
+                                  cwd=self.repo, env=env, stderr=subprocess.DEVNULL) for _ in range(3)]
+        self.assertEqual([p.wait() for p in procs], [0, 0, 0])
+        self.assertEqual(read(marker), "se" * 3)
+
+    def test_heavy_two_slots_run_together_and_exit_code(self):
+        marker = os.path.join(self.state, "h2")
+        cmd = (f"import time\nopen('{marker}','a').write('s')\ntime.sleep(0.7)\nopen('{marker}','a').write('e')")
+        env = {**os.environ, "FLOW_STATE_DIR": self.state, "FLOW_HEAVY_SLOTS": "2"}
+        procs = [subprocess.Popen([sys.executable, FLOWCTL, "heavy", "--", sys.executable, "-c", cmd],
+                                  cwd=self.repo, env=env, stderr=subprocess.DEVNULL) for _ in range(2)]
+        [p.wait() for p in procs]
+        self.assertEqual(read(marker), "ssee")
+        self.assertEqual(self.fc("heavy", "--", "false", check=False).returncode, 1)
+
+    def test_heavy_marks_waiting(self):
+        self.fc("init", "34", "stage=implement")
+        env = {**os.environ, "FLOW_STATE_DIR": self.state, "FLOW_HEAVY_SLOTS": "1", "FLOW_ISSUE": "34"}
+        holder = subprocess.Popen([sys.executable, FLOWCTL, "heavy", "--", "sleep", "2.5"], cwd=self.repo, env=env,
+                                  stderr=subprocess.DEVNULL)
+        import time
+        time.sleep(0.6)
+        waiter = subprocess.Popen([sys.executable, FLOWCTL, "heavy", "--as", "impl:p1", "--", "true"], cwd=self.repo,
+                                  env=env, stderr=subprocess.DEVNULL)
+        time.sleep(2.0)
+        self.assertEqual(self.fc("get", "34", "waiting").stdout.strip(), "impl:p1")
+        self.assertEqual([holder.wait(), waiter.wait()], [0, 0])
+        self.assertEqual(self.fc("get", "34", "waiting").stdout.strip(), "")
+
+    def _git(self, *a):
+        return subprocess.run(["git", *a], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_slice_regions(self):
+        r = self.repo
+        os.makedirs(os.path.join(r, "pkg", "a"))
+        os.makedirs(os.path.join(r, "pkg", "b"))
+        gap = "\n".join(f"// ---- {i}" for i in range(3))
+        write(os.path.join(r, "dict.ts"), f"// @flow-part p1 begin\n// @flow-part p1 end\n{gap}\n// @flow-part p2 begin\n// @flow-part p2 end\n")
+        write(os.path.join(r, "pkg", "a", "x.ts"), "a\n")
+        self._git("add", ".")
+        self._git("commit", "-qm", "contract")
+        base = self._git("rev-parse", "HEAD")
+        self.fc("init", "40", "stage=implement", "branch=feat/40")
+        self.fc("slice", "40", "set", "p1", "role=part", "paths=pkg/a/", "criteria=C1")
+        self.fc("slice", "40", "set", "p2", "role=part", "paths=pkg/b/", "criteria=C2")
+        self._git("checkout", "-qb", "feat/40--p1")
+        write(os.path.join(r, "pkg", "a", "x.ts"), "a2\n")
+        write(os.path.join(r, "dict.ts"), f"// @flow-part p1 begin\nkey: 'v',\n// @flow-part p1 end\n{gap}\n// @flow-part p2 begin\n// @flow-part p2 end\n")
+        self._git("commit", "-qam", "p1")
+        ok = self.fc("slice", "40", "regions", "p1", "--base", base, "--branch", "feat/40--p1", check=False)
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+        self.assertIn("SLICE:REGIONS:OK", ok.stdout)
+        # p2 nao pode aceitar esse diff: dict.ts fora da regiao dele, pkg/a fora dos caminhos
+        bad = self.fc("slice", "40", "regions", "p2", "--base", base, "--branch", "feat/40--p1", check=False)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("dict.ts", bad.stdout)
+        # p1 editando a regiao de p2 e um arquivo solto
+        self._git("checkout", "-q", "-b", "feat/40--p1b", base)
+        write(os.path.join(r, "dict.ts"), f"// @flow-part p1 begin\n// @flow-part p1 end\n{gap}\n// @flow-part p2 begin\nx\n// @flow-part p2 end\n")
+        write(os.path.join(r, "root.ts"), "x\n")
+        self._git("add", ".")
+        self._git("commit", "-qm", "bad")
+        bad = self.fc("slice", "40", "regions", "p1", "--base", base, "--branch", "feat/40--p1b", check=False)
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("dict.ts:", bad.stdout)
+        self.assertIn("root.ts", bad.stdout)
+
+    def test_regions_lint_gap(self):
+        write(os.path.join(self.repo, "d.ts"), "// @flow-part p1 begin\n// @flow-part p1 end\n// @flow-part p2 begin\n// @flow-part p2 end\n")
+        self._git("add", ".")
+        self._git("commit", "-qm", "d")
+        p = self.fc("slice", "1", "regions", "--lint", check=False)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("menos de 3 linhas", p.stdout)
+
+    def test_models_follow_definitions(self):
+        m = json.loads(self.fc("models").stdout)
+        agents = os.path.join(ROOT, "agents")
+        for role, f in (("impl", "implementer"), ("qa", "qa"), ("spec", "spec"), ("explorer", "explorer"), ("log-reader", "log-reader")):
+            want = [l.split(":", 1)[1].strip() for l in read(os.path.join(agents, f + ".md")).splitlines() if l.startswith("model:")][0]
+            self.assertEqual(m[role], want)
+        self.assertIn("orchestrator", m)  # da skill run
+        self.fc("meta", "set", "model=fable")
+        self.assertEqual(json.loads(self.fc("models").stdout)["orchestrator"], "fable")
+        self.assertEqual(self.fc("meta", "get", "model").stdout.strip(), "fable")
+
+    def test_agent_helper_announce(self):
+        self.fc("init", "35", "stage=implement")
+        self.assertEqual(self.fc("agent", "35", "start", "explorer").stdout.strip(), "explorer@haiku")
+        self.fc("agent", "35", "start", "impl:p1", "model=sonnet")
+        self.assertEqual(self.fc("get", "35", "busy").stdout.strip(), "explorer@haiku,impl:p1@sonnet")
+        self.fc("agent", "35", "stop", "explorer")
+        self.assertEqual(self.fc("get", "35", "busy").stdout.strip(), "impl:p1@sonnet")
 
     def test_backlog(self):
         b = os.path.join(self.repo, "backlog.md")

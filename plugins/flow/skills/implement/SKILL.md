@@ -81,6 +81,44 @@ slice only makes sense inside it.
   (`git push origin --delete <branch>` for each). Later QA rounds come to
   you: fix on the issue branch like any implementer.
 
+### Live mode (`flowctl.py get N live` prints 1, or the prompt says "Live mode")
+
+Under `/flow:run --realtime` the parts do not wait for each other and each
+part is graded alone, so the contract changes. `FLOW_ISSUE=N` and your role
+(`impl:<id>`, `impl`, ...) come in the prompt; export them for `flowctl`.
+Announce yourself: `$F busy N add <role>` when you start working, `$F busy N rm
+<role>` when you rest. A sub-agent you spawn (explorer, log-reader) is
+announced with `$F agent N start <explorer|log-reader>` / `stop`.
+
+- **`--contract` (p0) is self-sufficient.** Besides types and signatures it:
+  1. installs every dependency all parts need (package.json + lockfile,
+     `$F slice N ls --json` and the issue tell you which);
+  2. creates per-part stub entry files inside each part's paths (they
+     compile and export what the contract promises);
+  3. makes every root barrel already re-export each planned part module;
+  4. for files that cannot be split (i18n dictionaries, config), writes one
+     region per part: `// @flow-part p2 begin` ... `// @flow-part p2 end`
+     (comment syntax of the file), at least 3 lines between regions, empty
+     or with stub content. Check with `$F slice N regions --lint`.
+  Typecheck AND the existing tests pass on the contract branch. `CONTRACT:DONE`.
+- **`--slice <id>` must be standalone-green.** You edit only your paths and
+  the inside of your own `@flow-part <id>` regions (never the marker lines,
+  never another region). Acceptance for a part: **your branch typechecks and
+  your tests pass by themselves** - no waiting for the integrator. Check
+  before `SLICE:DONE`: `$F slice N regions <id>` must print `SLICE:REGIONS:OK`.
+  Shared-file requests (`shared_requests`) are replaced by `ASK:` to the
+  orchestrator for anything outside your paths/regions: it routes to the
+  contract owner, who adds it to the contract branch; you then
+  `git fetch && git rebase origin/<issue_branch>`.
+- **Your QA is your peer.** After `SLICE:DONE <branch> <sha>` you rest until
+  the orchestrator introduces your QA (a message with its agent id). From then
+  on you answer it **directly**: see "Talking to your QA, live mode" below.
+- **Load.** Heavy commands (full suite, `tsc -b`, builds, lighthouse) run as
+  `FLOW_ISSUE=N FLOW_AGENT=<role> $F heavy -- <cmd>`; scoped checks (`vitest
+  related`, single files, `--maxWorkers=2`) run outside it.
+- **`--integrate`**: shared regions are pre-split, so merging part branches
+  is mostly mechanical; run `$F slice N regions --lint` after merging.
+
 A slice that cannot finish ends with `PIPELINE:FAILED <reason>` naming what
 is missing (for example a contract type the slice needed and `p0` did not
 provide) - the orchestrator decides, you do not widen your scope.
@@ -309,3 +347,25 @@ messages between you (`agent-pipeline`, section The bridge).
   ```
   The orchestrator hands it to your QA verbatim; a dispute without a
   reproduction is not a dispute.
+
+### Talking to your QA, live mode (`--realtime`)
+
+No orchestrator in the middle: you and your QA talk with
+`SendMessage(to: <agentId>)` (its id comes in a message; if you were resumed
+by it, reply to it). Whoever sends logs it: `$F talk N <your role> <its role>
+<fail|fixed|ask|answer> "<text>"` (this makes the speech bubble in the office).
+
+- QA sends you FAIL rows (verbatim, with evidence). You are the one who wrote
+  the code, so **you fix it** on your part branch (same worktree), rerun the
+  scoped checks, `$F slice N regions <id>`, commit, push, and
+  `SendMessage(to: <qa id>)` with the `## Resposta ao QA` block + the pushed
+  sha. Mark `$F busy N add <role>` while fixing, `rm` when done. Never wait for
+  the orchestrator, never ask it to relay.
+- Cap: 3 rounds per pair; QA closes it (`blocked` with the reason). You may
+  dispute a row with a reproduction instead of changing code.
+- Your turn's last line while a peer owes you an answer is
+  `WAIT: <peer role> <what>`; after a fix round it is `SLICE:DONE <branch>
+  <sha>` (part) or `PR: <url>` (integrator / unsliced). The part's end is
+  reported by QA to the orchestrator; you do not report - you rest, alive.
+  A resumed agent's completion goes to whoever resumed it (your QA), so never
+  rely on the orchestrator seeing your last line.

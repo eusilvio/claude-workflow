@@ -7,7 +7,8 @@ e a sala de espera. Os eventos vem sozinhos do flowctl (init/set/done/overlap/ga
 slice/qapart/talk/qa-env); o servidor acrescenta titulo e progresso da worktree.
 So assiste: fechar a pagina ou derrubar o servidor nao muda nada no pipeline.
 
-  live.py start [--open]   sobe em background na porta FLOW_PORT_BASE+3; imprime a URL
+  live.py start [--open] [--model <m>]
+                           sobe em background na porta FLOW_PORT_BASE+3; imprime a URL
   live.py stop             derruba o servidor (o /flow:run chama no fim)
   live.py serve            primeiro plano (o que o start chama)
 
@@ -198,17 +199,29 @@ def serve_run():
         n = r.get("issue")
         return {"issue": n, "stage": r.get("stage"), "round": r.get("round", 0), "note": r.get("note", ""),
                 "pr": r.get("pr", ""), "verdict": r.get("verdict", ""), "title": titles.get(n, ""),
+                "busy": [x for x in str(r.get("busy", "")).split(",") if x],
+                "waiting": [x for x in str(r.get("waiting", "")).split(",") if x],
+                "live": str(r.get("live", "")) in ("1", "true", "yes"),
                 "progress": progress.get(n),
                 "parts": ({"done": sum(1 for x in r["slices"].values() if x.get("state") == "done"),
                            "total": len(r["slices"])} if r.get("slices") else None),
-                "slices": [{"id": k, "role": v.get("role"), "state": v.get("state"), "brief": v.get("brief", "")}
+                "slices": [{"id": k, "role": v.get("role"), "state": v.get("state"), "brief": v.get("brief", ""), "pair": v.get("pair", "")}
                            for k, v in (r.get("slices") or {}).items()],
                 "qaparts": [{"id": k, "scope": v.get("scope", "part"), "state": v.get("state"), "brief": v.get("brief", "")}
                             for k, v in (r.get("qa_parts") or {}).items()]}
 
+    def models():
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "flowctl.py"), "models"],
+                           capture_output=True, text=True)
+        try:
+            return json.loads(r.stdout)
+        except ValueError:
+            return {}
+
     def snapshot():
         with lock:
-            return [{"type": "snapshot", "items": [item(r) for r in runs(sd) if r.get("stage") != "done"]}]
+            return [{"type": "snapshot", "models": models(),
+                     "items": [item(r) for r in runs(sd) if r.get("stage") != "done"]}]
 
     def poll():
         while True:
@@ -240,7 +253,7 @@ def serve_run():
 
     if not os.path.exists(path):
         open(path, "a").close()
-    run_server(PORT_BASE + 3, make_handler(lambda: html, path, snapshot, from_end=True), marker, should_exit)
+    run_server(PORT_BASE + 3, make_handler(lambda: open(RUN_PAGE, encoding="utf-8").read(), path, snapshot, from_end=True), marker, should_exit)
 
 
 # ---------------------------------------------------------------- start / stop
@@ -296,6 +309,9 @@ def main(argv):
     sd = state_dir()
     pf, marker = os.path.join(sd, "run-live.pid"), os.path.join(sd, "run-live.on")
     if action == "start":
+        if "--model" in argv and argv.index("--model") + 1 < len(argv):
+            subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "flowctl.py"),
+                            "meta", "set", "model=" + argv[argv.index("--model") + 1]], capture_output=True)
         start(["serve"], f"http://127.0.0.1:{PORT_BASE + 3}/", pf, sd, "--open" in argv)
     elif action == "stop":
         stop(pf, marker)

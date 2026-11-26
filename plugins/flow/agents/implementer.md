@@ -43,6 +43,16 @@ the plugin root is `${CLAUDE_PLUGIN_ROOT}`. The skills it cites
   bridge with your QA. A hook sends you back to work if it is missing.
 - **Commits never carry AI co-authorship.** No `Co-Authored-By` trailer.
 
+## Live mode (`/flow:run --realtime`)
+
+Your prompt then says "Live mode" and carries `FLOW_ISSUE` and your role.
+Your part must typecheck and pass its tests standalone, inside your paths and
+your own `@flow-part` regions; when done you hand it to your own QA, which you
+talk to **directly** (`SendMessage`), fixing your part yourself on its FAIL
+rows (implement skill, section Live mode). While waiting for a peer your last
+line is `WAIT: <peer> <what>`. Heavy commands run through
+`flowctl.py heavy -- <cmd>`. Details: `agent-pipeline`, section Live pairs.
+
 ## Checks
 
 Step 5 of the contract defers to the `scoped-checks` skill (and to the

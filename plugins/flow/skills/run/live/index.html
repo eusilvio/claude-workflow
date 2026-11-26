@@ -282,13 +282,19 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
   function lobbyFree(id) { const i = lobbyOcc.indexOf(id); if (i >= 0) lobbyOcc[i] = null; }
   function crewWanted(it) {
     const out = [];
-    if (it.stage === "implement") Object.values(it.slices).forEach(s => out.push({ key: "impl:" + s.id, id: s.id, kind: "impl", state: s.state, brief: s.brief || "", role: s.role }));
-    if (it.stage === "qa") Object.values(it.qaparts).forEach(q => out.push({ key: "qa:" + q.id, id: q.id, kind: "qa", state: q.state, brief: q.brief || (q.scope === "int" ? "checks globais" : ""), role: q.scope }));
+    // modo vivo: o agente trabalha onde o setor dele fica, descansa no lobby e espera vaga pesada marcado como esperando
+    const L = !!it.liveMode, busy0 = it.busy || [], wt = it.waiting || [];
+    const eff = (key, st) => wt.includes(key) ? "waiting" : !L ? st : busy0.includes(key) ? "running" : (st === "planned" || st === "running") ? st : "resting";
+    Object.values(it.slices).filter(s => L || it.stage === "implement" || s.state === "running").forEach(s => out.push({ key: "impl:" + s.id, id: s.id, kind: "impl", state: eff("impl:" + s.id, s.state), brief: s.brief || "", role: s.role, sector: "implement" }));
+    const qaLive = Object.values(it.qaparts).some(q => q.state === "running");
+    if (L || it.stage === "qa" || qaLive) Object.values(it.qaparts).forEach(q => out.push({ key: "qa:" + q.id, id: q.id, kind: "qa", state: eff("qa:" + q.id, q.state), brief: q.brief || (q.scope === "int" ? "checks globais" : ""), role: q.scope, sector: "qa" }));
     // agentes que ainda não começaram ou estão vivos esperando a vez
+    const busy = it.busy || [];
+    busy.map(raw => { const [b, mo] = raw.split("@"); return { b, mo, raw }; }).filter(({ b }) => !out.some(o => o.key === b || o.key === "impl:" + b || o.key === "qa:" + b)).forEach(({ b, mo, raw }) => { const kind = b.startsWith("qa") ? "qa" : "impl"; out.push({ key: raw, model: mo, rkey: b.split(":")[0], id: b.replace(/^(impl|qa):/, "") || kind, kind, state: "running", brief: !/^(impl|qa)/.test(b) ? b : kind === "impl" ? "corrigindo" : "testando", role: "part", sector: kind === "impl" ? (it.stage === "implement" ? "implement" : "fix") : "qa" }); });
     const ghost = (key, id, kind, wait) => out.push({ key, id, kind, state: "waiting", ghost: true, wait });
     if (["queued", "spec", "implement"].includes(it.stage)) ghost("next:qa", "QA", "qa", "entra depois do PR");
-    if (it.stage === "fix") ghost("next:qa", "QA", "qa", "espera a correção");
-    if (it.stage === "qa") ghost("next:impl", "impl", "impl", "espera o QA");
+    if (it.stage === "fix" && !qaLive) ghost("next:qa", "QA", "qa", "espera a correção");
+    if (it.stage === "qa" && !busy.some(b => b.startsWith("impl"))) ghost("next:impl", "impl", "impl", "espera o QA");
     if (it.stage === "queued" && !Object.keys(it.slices).length) ghost("next:impl", "impl", "impl", "entra quando liberar");
     return out;
   }
@@ -296,15 +302,24 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     if (!it.a || !it.home || it.leaving) return;
     const want = crewWanted(it), keys = new Set(want.map(w => w.key));
     for (const [k, m] of it.crew) if (!keys.has(k)) { lobbyFree(it.n + ":" + k); scene.remove(m.a.g); if (m.desk) scene.remove(m.desk.g); it.crew.delete(k); }
-    const desks = want.filter(w => !w.ghost), offs = CREW_OFF[Math.min(4, desks.length)] || [];
+    const foreign = w => w.sector && w.sector !== it.sector && SLOTS[w.sector];
+    const desks = want.filter(w => !w.ghost && !foreign(w)), offs = CREW_OFF[Math.min(4, desks.length)] || [];
+    const away = want.filter(w => !w.ghost && foreign(w));
     want.forEach(w => {
       let m = it.crew.get(w.key);
       const fresh = !m;
       if (fresh) { m = { key: w.key, path: [], talk: null, a: makeAgent(it.n, 0.62) }; it.crew.set(w.key, m); }
       Object.assign(m, w);
-      const lid = it.n + ":" + w.key, waiting = w.ghost || w.state === "planned";
+      const lid = it.n + ":" + w.key, waiting = w.ghost || ["planned", "resting", "waiting"].includes(w.state);
       let tx, tz;
-      if (!w.ghost) {
+      if (!w.ghost && foreign(w)) {
+        const grp = away.filter(x => x.sector === w.sector), j = grp.indexOf(w), slot = SLOTS[w.sector][0];
+        const o = (CREW_OFF[Math.min(4, grp.length)] || [])[j] ?? ((j % 4) - 1.5) * 0.93;
+        const dx = slot[0] + 0.9 + o, dz = slot[1] + 0.6 + (j >= 4 ? 1.1 : 0);
+        if (!m.desk) m.desk = makeMiniDesk(w.kind, dx, dz - 0.62); else m.desk.g.position.set(dx, 0, dz - 0.62);
+        m.a.tag.position.y = 2.3 + (j % 2) * 1.1;
+        [tx, tz] = waiting ? lobbyTake(lid) : (lobbyFree(lid), [dx, dz]);
+      } else if (!w.ghost) {
         const i = desks.indexOf(w);
         const off = offs[i] ?? ((i % 4) - 1.5) * 0.93, row = CREW_ROW + (i >= 4 ? 1.3 : 0);
         const dx = it.home[0] + off, dz = it.home[1] + row;
@@ -313,7 +328,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         [tx, tz] = waiting ? lobbyTake(lid) : (lobbyFree(lid), [dx, dz]);
       } else { [tx, tz] = lobbyTake(lid); }
       if (waiting) m.a.tag.position.y = 1.2;
-      m.inLobby = waiting; m.face = waiting ? 0 : it.face;
+      m.inLobby = waiting; m.face = waiting ? 0 : (foreign(w) ? SLOTS[w.sector][0][2] : it.face);
       const pos = m.a.g.position;
       if (fresh) {
         if (instant) { pos.set(tx, 0, tz); m.a.g.rotation.y = m.face; }
@@ -323,15 +338,20 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
   }
   const CREW_TXT = {
     impl: { planned: "na fila", running: "programando", done: "pronta ✓", failed: "falhou" },
-    qa: { planned: "na fila", running: "testando", done: "terminou ✓", blocked: "bloqueou" },
+    qa: { planned: "na fila", running: "testando", done: "terminou ✓", blocked: "bloqueou", resting: "descansa ✓", waiting: "espera vaga pesada" },
   };
+  CREW_TXT.impl.resting = "descansa ✓"; CREW_TXT.impl.waiting = "espera vaga pesada"; CREW_TXT.impl.blocked = "bloqueou";
+  let MODELS = {};  // papel -> modelo, vem do flowctl (frontmatter das definicoes); nada fixo aqui
+  const mdl = (role, own) => { const m = own || MODELS[String(role || "").split(/[:@]/)[0]]; return m ? " · " + m : ""; };
+  const partOk = x => ["pass", "blocked"].includes(x.pair) || x.state === "failed";
   // o boneco grande: coordena enquanto as partes trabalham; vira o integrador (ou o QA que junta) quando todas terminam
   function leadRole(it) {
     const sl = Object.values(it.slices), qp = Object.values(it.qaparts);
     if (it.stage === "implement" && sl.length) {
-      const done = sl.filter(x => ["done", "failed"].includes(x.state)).length;
+      const done = sl.filter(x => it.liveMode ? partOk(x) : ["done", "failed"].includes(x.state)).length;
       return done === sl.length ? { role: "integrador", txt: `juntando ${sl.length} partes`, busy: true } : { role: "coordenação", txt: `espera as partes · ${done}/${sl.length}`, busy: false };
     }
+    if (it.liveMode && it.stage === "implement" && !sl.length) return null;
     if (it.stage === "qa" && qp.length) {
       const done = qp.filter(x => ["done", "blocked"].includes(x.state)).length;
       return done === qp.length ? { role: "QA", txt: "juntando o relatório", busy: true } : { role: "coordenação", txt: `espera o QA · ${done}/${qp.length}`, busy: false };
@@ -345,7 +365,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     let txt = CREW_TXT[m.kind][m.state] || m.state;
     if (m.kind === "impl" && m.state === "planned" && it.slices.p0 && it.slices.p0.state !== "done" && m.id !== "p0") txt = "aguarda contrato";
     if (m.state === "running" && m.brief) txt = m.brief.slice(0, 22);
-    const col = ["failed", "blocked"].includes(m.state) ? "#ff6470" : m.state === "done" ? "#4fd18b" : m.state === "planned" ? "#8d97b3" : m.kind === "qa" ? "#9cc8ff" : "#f0a183";
+    txt += mdl(m.rkey || m.kind, m.model);
+    const col = ["failed", "blocked"].includes(m.state) ? "#ff6470" : ["done", "resting"].includes(m.state) ? "#4fd18b" : m.state === "waiting" ? "#e6c06a" : m.state === "planned" ? "#8d97b3" : m.kind === "qa" ? "#9cc8ff" : "#f0a183";
     return [txt, col];
   }
   function addReadyBox() {
@@ -363,6 +384,9 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     if (d.progress) it.progress = d.progress;
     if (d.qa) it.qa = d.qa;
     if (d.parts !== undefined) it.parts = d.parts;
+    if (Array.isArray(d.busy)) it.busy = d.busy;
+    if (Array.isArray(d.waiting)) it.waiting = d.waiting;
+    if (d.live !== undefined) it.liveMode = !!d.live;
     if (Array.isArray(d.slices)) it.slices = Object.fromEntries(d.slices.map(x => [x.id, x]));
     if (Array.isArray(d.qaparts)) it.qaparts = Object.fromEntries(d.qaparts.map(x => [x.id, x]));
     if (it.stage === "done") { dropCrew(it); it.leaving = true; freeSlot(it); it.sector = null; if (it.a) { const p = it.a.g.position; it.path = (p.z > 0.6) ? [[DOOR[0], DOOR[1]]] : [[p.x, 0.6], [DOOR[0], 0.6], [DOOR[0], DOOR[1]]]; } else removeItem(it); return; }
@@ -376,7 +400,9 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
   }
   function onEvent(ev) {
     switch (ev.type) {
+      case "models": MODELS = ev.models || MODELS; break;
       case "snapshot": {
+        if (ev.models) MODELS = ev.models;
         const seen = new Set();
         for (const d of ev.items || []) { seen.add(d.issue); const it = ensure(d.issue, true); applyStage(it, d, true); }
         for (const it of [...items.values()]) if (!seen.has(it.n)) removeItem(it);
@@ -423,7 +449,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
       case "talk": {
         const it = ensure(ev.issue, false);
         const who = r => String(r || "").replace(/^impl/, "impl").replace(/^qa/, "QA");
-        const verb = { ask: "pergunta", answer: "responde", reply: "responde o relatório" }[ev.kind] || ev.kind;
+        const verb = { ask: "pergunta", answer: "responde", reply: "responde o relatório", fail: "reprova", fixed: "corrigiu", pass: "aprova" }[ev.kind] || ev.kind;
         const bubble = { label: `💬 → ${who(ev.to)}`, until: Date.now() + 7000 };
         const m = it.crew.get(String(ev.from));
         if (m) { m.talk = bubble; } else { it.talk = bubble; it.jump = Math.max(it.jump, 0.4); }
@@ -439,7 +465,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         const it = ensure(ev.issue, false);
         if (ev.state === "cleared") { it.parts = null; it.slices = {}; syncCrew(it, false); log(`#${ev.issue} sem corte: um implementador`, "dim"); break; }
         it.parts = { done: ev.done, total: ev.total };
-        it.slices[ev.slice] = { id: ev.slice, role: ev.role, state: ev.state, brief: ev.brief || (it.slices[ev.slice] || {}).brief || "" };
+        it.slices[ev.slice] = { id: ev.slice, role: ev.role, state: ev.state, pair: ev.pair || "", brief: ev.brief || (it.slices[ev.slice] || {}).brief || "" };
         syncCrew(it, false);
         const role = ev.role === "contract" ? "contrato" : "parte";
         const txt = { planned: "planejada", running: "começou", done: "pronta", failed: "falhou" }[ev.state] || ev.state;
@@ -502,6 +528,10 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
   // ---------------------------------------------------------------- interacao e laco
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
   function tagFor(it) {
+    const [t0, c0] = tagFor0(it);
+    return [t0 + (it.leaving || it.user || it.path.length ? "" : mdl(leadRole(it) && leadRole(it).role === "coordenação" ? "orchestrator" : { spec: "spec", implement: "impl", fix: "impl", qa: "qa" }[it.stage] || "orchestrator")), c0];
+  }
+  function tagFor0(it) {
     if (it.leaving) return ["saindo (merge)", "#4fd18b"];
     if (it.user) return ["? precisa de você", "#c9b6ff"];
     if (it.waitOn.length && it.stage === "queued") return ["esperando " + it.waitOn.map(x => "#" + x).join(","), "#8d97b3"];
