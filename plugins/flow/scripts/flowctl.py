@@ -857,7 +857,8 @@ def cmd_qapart(n, args):
                 cur = parts.get(pid, {"id": pid, "state": "planned", "criteria": []})
                 cur.update(kv)
                 cur.setdefault("scope", "part")
-                shared = (data.get("qa_env") or {}).get("state") == "up"
+                # modo vivo: QA de parte testa a branch da parte no proprio WT, sem porta reservada
+                shared = (data.get("qa_env") or {}).get("state") == "up" or str(data.get("live", "")) == "1"
                 if shared and pid not in parts and cur["scope"] != "int" and len([p for p in parts.values() if p.get("scope") != "int"]) >= QAENV_MAX_PARTS:
                     die(f"no maximo {QAENV_MAX_PARTS} partes de QA alem da int")
                 if "port_index" not in cur and not shared:
