@@ -257,6 +257,12 @@ class FlowCtl(unittest.TestCase):
     def test_locked_exit_code(self):
         self.assertEqual(self.fc("locked", "x", "--", "false", check=False).returncode, 1)
 
+    def test_qaenv_without_recipe(self):
+        self.assertEqual(self.fc("qa-env", "recipe", check=False).returncode, 1)
+        self.fc("init", "8")
+        self.assertEqual(self.fc("qa-env", "8", "show", check=False).returncode, 1)
+        self.assertEqual(self.fc("qa-env", "8", "up", "branch=x", check=False).returncode, 1)
+
     def test_backlog(self):
         b = os.path.join(self.repo, "backlog.md")
         write(b, "# t\n- [ ] fix: a & b | c\n- [x] fix: feito\n- [ ] feat: novo\n")

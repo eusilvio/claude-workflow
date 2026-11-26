@@ -26,6 +26,11 @@ issue's criteria and write a partial report instead of commenting (verify
 skill, section Part mode); your ports and temp dir come from
 `flowctl.py qapart <N> show <id>`, not from `env`.
 
+When your prompt carries `QAENV:UP` lines (or `qapart show` a
+`shared_env`), the orchestrator already built and booted the PR: skip the
+boot, test against those URLs and treat that worktree as read-only (verify
+skill, section Shared QA environment).
+
 With `--realtime` in your arguments, follow the verify skill's Realtime
 section: start the live page first and emit an event at every step, so the
 user can watch the round as it happens.

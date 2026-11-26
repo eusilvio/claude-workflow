@@ -26,7 +26,9 @@ evidence, re-verify rules - with these differences:
   `FLOW_PORT_API` / `FLOW_PORT_WEB` / `FLOW_TMP` (use these, NOT
   `flowctl.py env N`: other parts of the same issue run next to you),
   `report_path` and `others` (criteria other parts grade - never touch them).
-- **Your worktree** is in `WT=` of the prompt and is yours alone; build and
+- **Your worktree:** with a shared environment (`shared_env` in `qapart
+  show`, section Shared QA environment) you test against it and need no build
+  of your own. Without one, the worktree in `WT=` is yours alone; build and
   boot there on your ports.
 - **Edge cases:** grade the ones attached to your criteria. Scope `int`
   grades the global checks (step 2: lint, typecheck, full suite, build),
@@ -64,6 +66,36 @@ evidence, re-verify rules - with these differences:
 - **Last line:** `QAPART:PASS <id>`, `QAPART:FAIL <id>` or
   `QAPART:BLOCKED <id> <reason>` - not a `VERIFY:` line; the merged verdict
   is the orchestrator's.
+
+## Shared QA environment (`QAENV`)
+
+Under `/flow:run`, when the repo has a QA recipe (`.flow/qa-env.sh`), the
+orchestrator builds and boots the PR ONCE and every QA agent tests against
+it. Your prompt then carries the `QAENV:UP` lines (`QAENV_WT`, `QAENV_SHA`,
+`FLOW_PORT_API`/`FLOW_PORT_WEB`, URLs such as `WEB_URL`); in part mode,
+`qapart show` carries the same under `shared_env`. Then:
+
+- **Skip the build and boot of step 2.** Exercise the URLs you were given.
+  Still run `flowctl.py env N` (or `qapart show`) for your `FLOW_TMP`.
+- **The shared worktree is read-only for you.** Run `verify:` commands and
+  probes with cwd `QAENV_WT`, but never edit a file there, never `git
+  checkout`/`stash`, never install, never stop or restart a server. Other QA
+  agents test the same tree at the same time.
+- **Your data is yours.** Create the users, orgs, projects you need with your
+  part id in the name (`qa-<N>-<part>-...`) and only touch those; never reset
+  or reseed shared data. Commands that migrate, seed or reset the test
+  database still go through `flowctl.py locked testdb`.
+- **The regression gate** (`qa-criteria`: checkout of base sources) never
+  runs in `QAENV_WT`: do it in the issue WT (`WT=` of your prompt) or in a
+  worktree of your own (`wt.sh add <N>-qa-<part> <pr-branch>`).
+- **The app went down or answers with an old sha** (`QAENV_SHA` differs from
+  the PR head): retry once, then end with `ASK: qa-env <what you saw>`; the
+  orchestrator rebuilds it and answers. Never boot a second copy on the same
+  ports.
+- **`QAENV:FAILED` in your prompt** means the orchestrator's boot failed: run
+  step 2 yourself as usual. If it fails for you too, that is evidence: the
+  log goes in the report and the criteria that need the app FAIL or BLOCK as
+  the grading bar says.
 
 ## Realtime (`--realtime`)
 

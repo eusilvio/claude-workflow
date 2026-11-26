@@ -431,6 +431,11 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         log(`#${ev.issue} ${who(ev.from)} ${verb} ${who(ev.to)}: ${(ev.text || "").slice(0, 160)}`, "user");
         break;
       }
+      case "qaenv": {
+        const txt = { starting: "subindo o ambiente de QA", up: "ambiente de QA no ar", failed: "ambiente de QA não subiu", down: "ambiente de QA derrubado" }[ev.state] || ev.state;
+        log(`#${ev.issue} ${txt}${ev.sha ? " @ " + ev.sha : ""}`, ev.state === "failed" ? "bad" : ev.state === "up" ? "ok" : "dim");
+        break;
+      }
       case "slice": {
         const it = ensure(ev.issue, false);
         if (ev.state === "cleared") { it.parts = null; it.slices = {}; syncCrew(it, false); log(`#${ev.issue} sem corte: um implementador`, "dim"); break; }

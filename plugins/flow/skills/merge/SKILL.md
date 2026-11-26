@@ -108,7 +108,9 @@ lifetime). Use them instead of stopping cold:
    and the PR: line.")`. If it fails (the id is gone: another session) ->
    STOP as before.
 4. On its `PR:` reply: `flowctl.py talk <N> impl qa reply "<Resposta ao QA>"`,
-   `flowctl.py set <N> stage=qa`, and `SendMessage` each QA (`qa`, or every
+   `flowctl.py set <N> stage=qa`, `flowctl.py qa-env <N> up branch=<headRefName>`
+   when `flowctl.py qa-env recipe` exits 0 (its lines go into each QA
+   message), and `SendMessage` each QA (`qa`, or every
    `qa:<part>` followed by `flowctl.py qapart <N> merge sha=<sha> --post`):
    "Merge-gate round <r>. Fix pushed (<sha>); ports may have changed, run
    flowctl.py env <N> again. Your implementer answered:\n<Resposta ao QA>\n
@@ -140,7 +142,9 @@ branch is no longer checked out anywhere:
 ```
 ${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh rm <headRefName>; ${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh rm <issue-number>
 ```
-A split QA left one worktree per part: for each id in
+`${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py qa-env <N> down` takes the shared
+QA environment down if it is still up (servers and its worktree). A split QA
+without it left one worktree per part: for each id in
 `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py qapart <N> ls` other than `int`,
 `${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh rm <N>-qa-<id>`. The item's agents need
 no cleanup: the merge is where their job ends, they are idle and go with the

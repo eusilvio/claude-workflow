@@ -263,6 +263,20 @@ Agent(subagent_type: "flow:qa", description: "QA #<n>",
       prompt: "Arguments for the verify skill: `<n> --auto`. WT=<path>. PR: <url>, branch <name>.")
 ```
 
+**The QA environment is the orchestrator's job, not each QA agent's.** Before
+spawning any QA (round 1, split or not), when `$F qa-env recipe` exits 0:
+```
+$F qa-env <n> up branch=<pr-branch>      # worktree of the PR, build, app up - ONCE
+```
+`QAENV:UP` -> paste its lines into every QA prompt ("QA environment already
+up - do not build or boot:\n<lines>"). `QAENV:FAILED <log>` -> do not judge
+it yourself: paste "QAENV:FAILED <log> - the orchestrator could not boot the
+PR; boot it yourself and grade what you see" into the QA prompt. No recipe
+-> each QA agent boots its own, as before. Before every later round:
+`$F qa-env <n> rebuild sha=<sha>` (same lines to the QA). `$F done` takes the
+environment down with the slot. A QA `ASK: qa-env ...` is addressed to you,
+not to the implementer: `$F qa-env <n> rebuild` and answer with its lines.
+
 Record the id each `Agent()` call returns, right away: `$F set <n>
 impl_agent=<id>` / `qa_agent=<id>`. **No agent of an item dies before
 `/flow:merge`** (`agent-pipeline`, section Agent lifetime): never `TaskStop`
@@ -302,7 +316,10 @@ OR it has 20+ success criteria). Otherwise one QA agent, as before.
   suite, build, bundle), the cross-cutting criteria (end-to-end flow,
   "types/lint green", i18n parity, bundle size) and the edge cases no part
   owns.
-- At most 3 parts besides `int` (each needs its own port pair).
+- With the shared environment up (`QAENV:UP`), parts need no ports or builds
+  of their own: cut finer - groups of 2-5 criteria that share fixtures, up to
+  8 parts besides `int`. Without it (no recipe, or the boot failed), at most
+  3 parts besides `int`, each with its own port pair and worktree.
 
 ```
 $F qapart <n> set int scope=int criteria=<ids>
@@ -311,10 +328,13 @@ $F qapart <n> set q1 criteria=<ids> "brief=<area>"
 ```
 Every criterion of the issue in exactly one part - check it before spawning.
 
-**Run a round:** `$F set <n> round=<r>` first (the parts read it). Each part
-gets its own worktree of the PR branch (`int` uses the issue WT):
+**Run a round:** `$F set <n> round=<r>` first (the parts read it), and the
+shared environment up before `qapart set` (it lifts the 3-part limit). With
+it, every part's `WT_Q` is `QAENV_WT` (read-only for them) and `int` keeps the
+issue WT for the global checks and the regression gate. Without it, each
+part gets its own worktree of the PR branch:
 ```
-WT_Q=$($WT_SH add <n>-qa-<id> <pr-branch>)       # int: the issue WT
+WT_Q=$($WT_SH add <n>-qa-<id> <pr-branch>)       # no shared env; int: the issue WT
 $F qapart <n> state <id> running wt=$WT_Q
 Agent(subagent_type: "flow:qa", description: "QA #<n> <id>",
       prompt: "Arguments for the verify skill: `<n> --auto --part <id>` [--realtime]. WT=<WT_Q>. PR: <url>, branch <name>.")
@@ -329,8 +349,9 @@ It writes the single `## QA report - round <r> @ <sha>` on the issue (prints
 `REPORT: <url>`) and ends with a `VERIFY:` line - treat that line exactly as
 a QA agent's last line in step 5.
 
-**Later rounds:** reuse the same parts. In each part's worktree
-`git fetch && git checkout --detach origin/<pr-branch>` first, then
+**Later rounds:** reuse the same parts. Shared environment:
+`$F qa-env <n> rebuild sha=<sha>` once. Without it, in each part's worktree
+`git fetch && git checkout --detach origin/<pr-branch>` first. Then
 SendMessage to each part's own agent (`$F agents <n>`; a fresh agent only if
 the id is gone): "Round <r>.
 Fix pushed (<sha>). Re-verify per the verify skill's re-verify rules, your
