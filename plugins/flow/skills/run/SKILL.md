@@ -109,6 +109,13 @@ Agent(subagent_type: "flow:spec", description: "Spec: <short>",
       prompt: "Arguments for the feature skill: `<description>`")    # feat:
 ```
 
+**With `--realtime`**, a spec has no issue number yet and the office only
+draws items in `flowctl`: register a placeholder per description *before*
+spawning its spec - `$F init 9000<k> stage=spec kind=<fix|feat> note="spec:
+<short>"` (k = 01, 02...) - so the spec agent shows in the SPEC sector. When
+its `ISSUE:<n>` (or `SKIPPED`/`FAILED`) arrives, `$F done 9000<k> done` before
+`$F init <n>`.
+
 Specs run in the foreground (they are the input of everything else). From
 each report take the last line and the `FILE:` lines:
 
