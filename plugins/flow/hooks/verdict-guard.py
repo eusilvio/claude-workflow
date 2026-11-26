@@ -17,14 +17,17 @@ import os
 import re
 import sys
 
+# ASK:/ANSWER: sao a ponte implementador <-> QA (o orquestrador repassa);
+# CONTRACT:/SLICE:/QAPART: sao as linhas das partes de /flow:run.
+BRIDGE = r"|(ASK|ANSWER):\s*\S.*"
 PATTERNS = {
-    "flow:qa": re.compile(r"^VERIFY:(PASS|FAIL|BLOCKED\b.*)\s*$"),
-    "flow:implementer": re.compile(r"^(PR:\s*\S+|PIPELINE:(SKIPPED|FAILED)\b.*)\s*$"),
+    "flow:qa": re.compile(r"^(VERIFY:(PASS|FAIL|BLOCKED\b.*)|QAPART:(PASS|FAIL|BLOCKED)\s+\S+.*" + BRIDGE + r")\s*$"),
+    "flow:implementer": re.compile(r"^(PR:\s*\S+|PIPELINE:(SKIPPED|FAILED)\b.*|(CONTRACT|SLICE):DONE\s+\S+.*" + BRIDGE + r")\s*$"),
     "flow:spec": re.compile(r"^(ISSUE:\d+|PIPELINE:(SKIPPED|FAILED)\b.*)\s*$"),
 }
 HINTS = {
-    "flow:qa": "VERIFY:PASS, VERIFY:FAIL ou VERIFY:BLOCKED <motivo>",
-    "flow:implementer": "PR: <url>, PIPELINE:SKIPPED <motivo> ou PIPELINE:FAILED <motivo>",
+    "flow:qa": "VERIFY:PASS, VERIFY:FAIL, VERIFY:BLOCKED <motivo>, QAPART:<PASS|FAIL|BLOCKED> <parte>, ASK: <pergunta> ou ANSWER: <resumo>",
+    "flow:implementer": "PR: <url>, PIPELINE:SKIPPED <motivo>, PIPELINE:FAILED <motivo>, CONTRACT:DONE/SLICE:DONE <branch> <sha>, ASK: <pergunta> ou ANSWER: <resumo>",
     "flow:spec": "ISSUE:<numero>, PIPELINE:SKIPPED <motivo> ou PIPELINE:FAILED <motivo>",
 }
 

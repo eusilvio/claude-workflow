@@ -2,7 +2,7 @@
 name: merge
 description: Review and squash-merge a feature PR after CI, QA and diff gates, delete the branch and its worktree, and close the linked issues. Human-only.
 argument-hint: <pr-number> [extra-issue# ...]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Skill
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Skill, SendMessage
 model: sonnet
 disable-model-invocation: true
 ---
@@ -61,8 +61,9 @@ Extract `headRefName` (feature branch to delete) and `baseRefName`. If
 (`gh issue view <N> --json comments`, batched) and find the most recent
 `## QA report`.
 
-- Most recent verdict is **FAIL** or **BLOCKED**: do NOT merge. Report which
-  criteria failed and STOP.
+- Most recent verdict is **FAIL**: do NOT merge. Report which criteria
+  failed, then step 3c. **BLOCKED**: do NOT merge; report the reason and
+  STOP (a human decision, not a fix).
 - **No QA report at all**: do not merge on the strength of the diff alone -
   an app that reads correctly and does not run is the exact failure this gate
   exists for. Tell the user to run `/flow:verify <N>` and STOP. Override only
@@ -87,9 +88,43 @@ did not write and have no stake in landing. "The intent is clear" and "minor,
 can be a follow-up" are not verdicts you get to reach.
 
 - **Critical finding**: do NOT merge. Report each as
-  `path:line - problem - suggested fix` and STOP. The user decides.
+  `path:line - problem - suggested fix`, then step 3c.
 - **Minor findings**: proceed, but list them in the final confirmation.
 - Trivial diff (docs, typo, small mechanical change): say so and proceed.
+
+**3c. Send it back to the agents that built it.** When the item came through
+`/flow:run` in this session, its implementer and QA are still alive, with
+the code and the evidence in their heads (`agent-pipeline`, section Agent
+lifetime). Use them instead of stopping cold:
+
+1. `${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py agents <N>`. Exit 1 (no agents) ->
+   STOP as before; the user reruns `/flow:run #<N>` to fix.
+2. Tell the user in one line what goes back and to whom, then
+   `flowctl.py init <N>` (the slot was released at `ready`; ports may change)
+   and `flowctl.py set <N> stage=fix round=<last QA round + 1> note=merge-gate`.
+3. `SendMessage(to: <impl id>, "Merge gate on PR #<PR> found:\n<every FAIL row
+   or critical finding, verbatim>\nFix in the same worktree, branch and PR,
+   rerun your checks, reply with the pushed sha, the ## Resposta ao QA block
+   and the PR: line.")`. If it fails (the id is gone: another session) ->
+   STOP as before.
+4. On its `PR:` reply: `flowctl.py talk <N> impl qa reply "<Resposta ao QA>"`,
+   `flowctl.py set <N> stage=qa`, and `SendMessage` each QA (`qa`, or every
+   `qa:<part>` followed by `flowctl.py qapart <N> merge sha=<sha> --post`):
+   "Merge-gate round <r>. Fix pushed (<sha>); ports may have changed, run
+   flowctl.py env <N> again. Your implementer answered:\n<Resposta ao QA>\n
+   Re-verify what failed plus what touches the same code, post the report,
+   end with your verdict line."
+5. `ASK:`/`ANSWER:` lines in between go through the bridge exactly as `run`
+   step 5 says.
+6. `VERIFY:PASS` -> `flowctl.py done <N> ready` and restart this skill from
+   step 1 (new sha: CI runs again, and a pending CI stops you there - say the
+   user reruns `/flow:merge <PR>` when it is green). Anything else ->
+   `flowctl.py done <N> blocked` + note, report, STOP.
+
+One merge-gate round per `/flow:merge` call; it does not count against the
+3-round QA cap, and it never merges on its own result without passing steps
+1-3 again. While waiting for an agent, end the turn; its reply arrives as a
+notification.
 
 ## 4. Merge (squash)
 
@@ -105,6 +140,11 @@ branch is no longer checked out anywhere:
 ```
 ${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh rm <headRefName>; ${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh rm <issue-number>
 ```
+A split QA left one worktree per part: for each id in
+`${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py qapart <N> ls` other than `int`,
+`${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh rm <N>-qa-<id>`. The item's agents need
+no cleanup: the merge is where their job ends, they are idle and go with the
+session. Never `TaskStop` them.
 
 Update the base **without moving the user's checkout off what they are doing**.
 Check `git branch --show-current` and `git status --porcelain` in the main

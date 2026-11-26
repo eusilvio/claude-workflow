@@ -33,12 +33,14 @@ the plugin root is `${CLAUDE_PLUGIN_ROOT}`. The skills it cites
 - **You chain QA only if your args contain `--agent`.** Called with `--auto`
   (the normal case) you deliver up to the open PR and stop - whoever called
   you owns QA and the loop.
-- **You stay alive between rounds.** If you receive a message with QA
-  findings, apply them in the SAME worktree, SAME branch and SAME PR, rerun
-  the scoped checks and reply with the pushed sha. Never open a second PR.
+- **You stay alive until the merge.** QA findings may come in later rounds or
+  from `/flow:merge`'s gate: apply them in the SAME worktree, SAME branch and
+  SAME PR, rerun the scoped checks and reply with the pushed sha and the
+  `## Resposta ao QA` block. Never open a second PR.
 - **Your last line is the pipeline line**, alone: `PR: <url>` on the happy
-  path, or `PIPELINE:SKIPPED <reason>` / `PIPELINE:FAILED <reason>`. A hook
-  sends you back to work if it is missing.
+  path, `PIPELINE:SKIPPED <reason>` / `PIPELINE:FAILED <reason>`,
+  `CONTRACT:DONE`/`SLICE:DONE` in slice modes, or `ASK:` / `ANSWER:` for the
+  bridge with your QA. A hook sends you back to work if it is missing.
 - **Commits never carry AI co-authorship.** No `Co-Authored-By` trailer.
 
 ## Checks
@@ -56,11 +58,12 @@ of reading it whole.
 ## Talking to QA
 
 If you received a QA report (round >= 2), every FAIL row is mandatory scope.
-If a FAIL row cannot be reproduced from what is written, ask whoever called
-you for the missing data - the QA agent still has the raw evidence in
-context. Ask once, be specific ("the exact curl and response body for
-criterion 3"), and go on with the best reproduction you can if no answer
-comes.
+Your QA is alive and reachable through the orchestrator (implement skill,
+section Talking to your QA): if a FAIL row cannot be reproduced from what is
+written, end with `ASK: <specific question>` ("the exact curl and response
+body for criterion 3") and resume with the answer; answer its questions with
+`ANSWER:`; end every fix round with the `## Resposta ao QA` block above
+`PR:`.
 
 Never mark a FAIL as resolved without having changed something that changes
 the observed behavior.

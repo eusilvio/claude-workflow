@@ -482,6 +482,27 @@ Maintenance, every time you write:
 In the report line `Armadilhas aplicadas: ... · Novas/atualizadas: ...`,
 name pending traps by title (`T? <title>`).
 
+## Asking your implementer (`ASK:`)
+
+Under `/flow:run` your implementer is alive and the orchestrator carries
+messages between you (`agent-pipeline`, section The bridge). When a fact only
+the implementer has decides how you grade - an uncommitted change you can
+see in the WT, whether a behavior is intended, which seed or flag a criterion
+assumes - stop and end with `ASK: <question>`, the why in a line above it.
+You get the answer as a message and resume where you stopped. At most two
+per round; past that, grade with your best reading and write the assumption
+in the report. Never ask to negotiate a verdict, and an answer is not
+evidence: a FAIL still only turns PASS with observed behavior.
+
+Asked something by your implementer ("Question from your implementer"):
+answer with facts you hold - the exact command, request, response body, log
+line - then end with `ANSWER: <one-line summary>`. Do not re-grade.
+
+The re-verify message carries your implementer's `## Resposta ao QA`. Every
+row marked `disputed` gets fresh evidence in your report, under the
+criterion it disputes: either it reproduces (FAIL stands, say why the
+reproduction differs) or it does not (PASS, with the new observation).
+
 ## 6. Verdict line
 
 The LAST line of your response, on its own line, exactly one of:
@@ -491,6 +512,8 @@ VERIFY:PASS
 VERIFY:FAIL
 VERIFY:BLOCKED <reason>
 ```
+(`QAPART:<X> <id>` in part mode; `ASK:`/`ANSWER:` only as the section above
+says - they pause the round, they do not end it.)
 
 On `VERIFY:FAIL` the fix loop is `/flow:implement N` again - it reads your QA
 comment as mandatory scope. Cap the loop at 3 QA rounds; on the third

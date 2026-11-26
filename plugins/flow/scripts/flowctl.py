@@ -45,6 +45,10 @@ overlap/gate gravam sozinhos os eventos do run em <dir>/run-live.jsonl.
   flowctl.py qapart <N> merge sha=<sha> [--post]
                                           junta os relatorios parciais do round num QA report unico, posta na
                                           issue com --post e termina com a linha VERIFY:*
+  flowctl.py agents <N>                   agentes vivos da issue (impl, qa, partes) para SendMessage: "<papel> <id>"
+  flowctl.py talk <N> <de> <para> <ask|answer|reply> <texto>
+                                          registra uma mensagem da ponte implementador <-> QA (o orquestrador
+                                          repassa); ask acima de 2 por round e remetente sai 3 com ASK-LIMIT
   flowctl.py playbook-dir                 diretorio das armadilhas de QA pendentes
   flowctl.py backlog <arquivo> pending    itens "- [ ] fix:|feat:" pendentes (linha<TAB>tipo<TAB>descricao)
   flowctl.py backlog <arquivo> mark <linha> <x|?|!> <nota>
@@ -614,6 +618,56 @@ def cmd_qapart(n, args):
         die(f"acao desconhecida: qapart {action}")
 
 
+ASK_LIMIT = 2
+
+
+def cmd_agents(n):
+    data = load(n)
+    if data is None:
+        die(f"issue {n} sem estado", 1)
+    out = []
+    if data.get("impl_agent"):
+        out.append(("impl", data["impl_agent"]))
+    for sid, sl in (data.get("slices") or {}).items():
+        if sl.get("agent"):
+            out.append((f"impl:{sid}", sl["agent"]))
+    if data.get("qa_agent"):
+        out.append(("qa", data["qa_agent"]))
+    for pid, qp in (data.get("qa_parts") or {}).items():
+        if qp.get("agent"):
+            out.append((f"qa:{pid}", qp["agent"]))
+    if not out:
+        die(f"#{n}: nenhum agente registrado", 1)
+    for role, aid in out:
+        print(f"{role} {aid}")
+
+
+def cmd_talk(n, args):
+    if len(args) < 4:
+        die("talk <N> <de> <para> <ask|answer|reply> <texto>")
+    frm, to, kind, text = args[0], args[1], args[2], " ".join(args[3:])
+    if kind not in ("ask", "answer", "reply"):
+        die("talk: tipo deve ser ask, answer ou reply")
+    with _Guard():
+        data = load(n)
+        if data is None:
+            die(f"issue {n} sem estado - rode init antes")
+        rnd = data.get("round", 0)
+        log = data.setdefault("talk", [])
+        asks = sum(1 for t in log if t.get("round") == rnd and t.get("from") == frm and t.get("kind") == "ask")
+        if kind == "ask" and asks >= ASK_LIMIT:
+            print(f"ASK-LIMIT {frm} ja perguntou {asks}x no round {rnd}: siga sem resposta e registre como suposicao")
+            sys.exit(3)
+        log.append({"round": rnd, "from": frm, "to": to, "kind": kind, "text": text[:2000],
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%S")})
+        save(n, data)
+    emit_run({"type": "talk", "issue": int(n), "from": frm, "to": to, "kind": kind, "text": text[:280]})
+    if kind == "ask":
+        print(f"ASKS {asks + 1}/{ASK_LIMIT} ({frm}, round {rnd})")
+    else:
+        print(f"ok ({kind} {frm} -> {to}, round {rnd})")
+
+
 def cmd_done(n, stage="done"):
     with _Guard():
         data = load(n)
@@ -869,6 +923,10 @@ def main(argv):
         cmd_overlap(need(0))
     elif cmd == "gate":
         cmd_gate(need(0))
+    elif cmd == "agents":
+        cmd_agents(need(0))
+    elif cmd == "talk":
+        cmd_talk(need(0), args[1:])
     elif cmd == "playbook-dir":
         print(os.path.join(state_dir(), "playbook"))
     elif cmd == "backlog":

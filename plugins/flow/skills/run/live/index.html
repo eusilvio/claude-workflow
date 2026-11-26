@@ -320,6 +320,15 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
         log(`#${ev.issue} QA parte ${ev.part} ${txt} · ${ev.done}/${ev.total}`, ev.state === "blocked" ? "bad" : ev.state === "done" ? "ok" : "dim");
         break;
       }
+      case "talk": {
+        const it = ensure(ev.issue, false);
+        const who = r => String(r || "").replace(/^impl/, "impl").replace(/^qa/, "QA");
+        const verb = { ask: "pergunta", answer: "responde", reply: "responde o relatório" }[ev.kind] || ev.kind;
+        it.talk = { label: `💬 ${who(ev.from)} → ${who(ev.to)}`, until: Date.now() + 7000 };
+        it.jump = Math.max(it.jump, 0.4);
+        log(`#${ev.issue} ${who(ev.from)} ${verb} ${who(ev.to)}: ${(ev.text || "").slice(0, 160)}`, "user");
+        break;
+      }
       case "slice": {
         const it = ensure(ev.issue, false);
         if (ev.state === "cleared") { it.parts = null; log(`#${ev.issue} sem corte: um implementador`, "dim"); break; }
@@ -386,6 +395,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     if (it.user) return ["? precisa de você", "#c9b6ff"];
     if (it.waitOn.length && it.stage === "queued") return ["esperando " + it.waitOn.map(x => "#" + x).join(","), "#8d97b3"];
     if (it.path.length) return ["andando…", "#8d97b3"];
+    if (it.talk && it.talk.until > Date.now()) return [it.talk.label, "#e6c8ff"];
     const p = it.progress, q = it.qa;
     return ({
       queued: ["na fila", "#8d97b3"], spec: ["escrevendo a spec", "#c4cbe0"],

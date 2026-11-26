@@ -278,4 +278,33 @@ QA report, so skipping this step does not save a round.
 In `--auto` (you are the `flow:implementer` stage) stop at the PR: the
 orchestrator owns QA and the fix loop. If it sends you QA findings in a later
 round, every FAIL row is mandatory scope; fix in the SAME worktree, branch and
-PR, rerun step 5 and reply with the pushed sha.
+PR, rerun step 5 and reply with the pushed sha, the `## Resposta ao QA`
+block and the `PR:` line (section below).
+
+## Talking to your QA (`ASK:`, `ANSWER:`, `## Resposta ao QA`)
+
+Under `/flow:run` your QA agent is alive and the orchestrator carries
+messages between you (`agent-pipeline`, section The bridge).
+
+- **Asking:** when a FAIL row cannot be reproduced from what is written, or a
+  criterion is ambiguous in a way only the grader can settle, end with
+  `ASK: <question>` (the why in a line above). You get the answer as a
+  message and resume. At most two per round; past that, go with the best
+  reproduction you have and say so.
+- **Answering:** asked something by your QA ("Question from your QA"), answer
+  with facts - what you changed and why, the command or seed you used,
+  whether an uncommitted change is intentional - and end with `ANSWER:
+  <one-line summary>`. Do not change code to answer.
+- **Fix reply:** every fix round ends with this block right above `PR:`,
+  one row per FAIL row and defect of the report you received:
+
+  ```
+  ## Resposta ao QA
+  | Item | Resposta |
+  |---|---|
+  | <criterion / defect, as QA wrote it> | fixed in <sha> - <what changed> |
+  | ... | disputed - <reproduction: command and output> |
+  | ... | not reproducible - <what you ran and saw> |
+  ```
+  The orchestrator hands it to your QA verbatim; a dispute without a
+  reproduction is not a dispute.

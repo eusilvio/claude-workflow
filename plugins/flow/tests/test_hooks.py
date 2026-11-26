@@ -136,6 +136,16 @@ class VerdictGuard(unittest.TestCase):
         self.assertEqual(self.rc("flow:implementer", "x", "PR: https://github.com/o/r/pull/3"), 0)
         self.assertEqual(self.rc("flow:spec", "x", "ISSUE:42"), 0)
         self.assertEqual(self.rc("flow:spec", "x", "abri a issue"), 2)
+        self.assertEqual(self.rc("flow:implementer", "x", "SLICE:DONE feat/x--p1 abc123"), 0)
+        self.assertEqual(self.rc("flow:implementer", "x", "CONTRACT:DONE feat/x--p0 abc123"), 0)
+        self.assertEqual(self.rc("flow:spec", "x", "ASK: posso?"), 2)
+
+    def test_bridge_and_parts(self):
+        self.assertEqual(self.rc("flow:qa", "x", "QAPART:FAIL q1"), 0)
+        self.assertEqual(self.rc("flow:qa", "x", "ASK: o atraso de 20s no fixture e intencional?"), 0)
+        self.assertEqual(self.rc("flow:qa", "x", "detalhes\nANSWER: o log completo esta acima"), 0)
+        self.assertEqual(self.rc("flow:implementer", "x", "ASK: qual o comando exato?"), 0)
+        self.assertEqual(self.rc("flow:qa", "x", "ASK:"), 2)
 
     def test_fallback_detection(self):
         self.assertEqual(self.rc("", "Arguments for the verify skill: `3 --auto`", "sem linha"), 2)

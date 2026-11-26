@@ -221,7 +221,9 @@ exporter+native-export (C1-C17), p2 hooks (C4-C8), p3 web (C19-C23)`.
    item. Its `PR:` line goes to step 5 like any implementer's, and every QA
    fix round goes to the integrator.
 5. After the integrator's `PR:`, remove the part worktrees
-   (`$WT_SH rm <n>-<id>` for each); the issue WT stays for QA.
+   (`$WT_SH rm <n>-<id>` for each); the issue WT stays for QA. The part
+   implementers stay alive: they answer their QA part's `ASK:` (they wrote
+   that code), while fixes go to the integrator.
 
 While parts run, the issue stays in `implement` on the board; the line shows
 `[partes d/t]`.
@@ -239,8 +241,10 @@ Agent(subagent_type: "flow:qa", description: "QA #<n>",
       prompt: "Arguments for the verify skill: `<n> --auto`. WT=<path>. PR: <url>, branch <name>.")
 ```
 
-Record the id each `Agent()` call returns: `$F set <n> impl_agent=<id>` /
-`qa_agent=<id>`.
+Record the id each `Agent()` call returns, right away: `$F set <n>
+impl_agent=<id>` / `qa_agent=<id>`. **No agent of an item dies before
+`/flow:merge`** (`agent-pipeline`, section Agent lifetime): never `TaskStop`
+one, never spawn a replacement while `SendMessage` to the old id still works.
 
 **Interactive:** `run_in_background: true` for both. Start every item that
 step 3 allows in ONE message, then end your turn with the board. Each
@@ -251,10 +255,11 @@ again. Never poll, never sleep, never guess a result that has not arrived.
 end it while work remains. Run in **waves**: put every stage that can run
 now in ONE message, in the foreground (no `run_in_background`); the message
 returns when all of them finish. Process every result (step 5), schedule
-again, next wave. Later rounds use a fresh `Agent()` instead of
-`SendMessage`: the implement skill reads the last QA report on the issue as
-mandatory scope, and the verify skill re-verifies from it, so nothing is
-lost.
+again, next wave. Later rounds continue the same agents with `SendMessage`,
+in the wave like any stage. Only when `SendMessage` fails because the id is
+gone, spawn a fresh `Agent()` with the round-1 arguments: the implement skill
+reads the last QA report on the issue as mandatory scope and the verify skill
+re-verifies from it, so nothing is lost.
 
 ## 4.5 Split QA - several QA agents, one report
 
@@ -304,11 +309,14 @@ a QA agent's last line in step 5.
 
 **Later rounds:** reuse the same parts. In each part's worktree
 `git fetch && git checkout --detach origin/<pr-branch>` first, then
-SendMessage (interactive) or a fresh agent (headless) per part: "Round <r>.
+SendMessage to each part's own agent (`$F agents <n>`; a fresh agent only if
+the id is gone): "Round <r>.
 Fix pushed (<sha>). Re-verify per the verify skill's re-verify rules, your
 criteria only." Every part runs again even if all its criteria passed - it
-re-confirms in seconds and the merge needs its rows. When the item reaches a
-terminal state, remove the QA worktrees (`$WT_SH rm <n>-qa-<id>`).
+re-confirms in seconds and the merge needs its rows. The QA worktrees stay
+while the item is `ready` or `blocked` - their agents are still alive and
+`/flow:merge` may send them one more round; merge removes them. Remove them
+here only for `skipped`/`failed` (`$WT_SH rm <n>-qa-<id>`).
 
 ## 5. React to each result
 
@@ -325,6 +333,8 @@ Read the LAST line of the report.
 | QA | `VERIFY:PASS` | `$F set <n> verdict=PASS`; `$F done <n> ready` |
 | QA | `VERIFY:FAIL` | fix round, below |
 | QA | `VERIFY:BLOCKED <r>` | `$F done <n> blocked` + `note=<r>`; relay |
+| any | `ASK: <question>` | the bridge, below - not a verdict; the stage resumes after the answer |
+| any | `ANSWER: <summary>` | the bridge, below: carry the answer back to whoever asked |
 | any | no line | `$F done <n> failed` + `note=no-verdict` |
 
 (`$F set <n> note=...` before `$F done`; `done` only takes the stage.)
@@ -344,20 +354,43 @@ Read the LAST line of the report.
      criterion contradicts the code or another criterion (a spec defect);
    - the FAIL is in a criterion QA could only grade by improvising
      (gate WARN: no `verify:`) and the two sides read it differently.
-3. Otherwise `$F set <n> stage=fix`. Interactive:
-   `SendMessage(to: <impl_agent>, ...)`; headless: fresh implementer Agent.
-   The message names every FAIL row verbatim with its evidence, says the
-   decisions already settled in the issue are not reopened, and asks for the
-   pushed sha. If the implementer asks for raw evidence QA has, relay the
-   question to QA (`SendMessage(to: <qa_agent>)`) once, then the answer back.
-4. On the implementer's reply with the sha: `$F set <n> stage=qa round=<r+1>`
-   (split QA: rerun every part as step 4.5 "Later rounds" says, then merge)
-   and `SendMessage(to: <qa_agent>, "Round <r+1>. Fix pushed to the same
-   branch (<sha>), same WT. Re-verify every criterion you failed in round <r>,
-   plus any PASS that touches the same code path. End with your verdict
-   line.")` (headless: fresh QA Agent with the same arguments as round 1).
-   If the implementer instead ends with `PIPELINE:FAILED`/`SKIPPED`, treat it
-   as the table says.
+3. Otherwise `$F set <n> stage=fix` and `SendMessage(to: <impl_agent>, ...)`
+   (interactive and headless alike; a fresh implementer only if the id is
+   gone). The message carries the QA's FAIL rows and defects **verbatim**
+   with their evidence - never your summary of them - says the decisions
+   already settled in the issue are not reopened, and asks for the pushed sha
+   and the `## Resposta ao QA` block (one row per FAIL/defect: fixed in
+   `<sha>` / disputed with a reproduction / not reproducible).
+4. On the implementer's `PR:` reply: `$F talk <n> impl qa reply "<its
+   Resposta ao QA block>"`, `$F set <n> stage=qa round=<r+1>` (split QA:
+   rerun every part as step 4.5 "Later rounds" says, pasting each part the
+   rows of its own criteria, then merge) and `SendMessage(to: <qa_agent>,
+   "Round <r+1>. Fix pushed to the same branch (<sha>), same WT. Your
+   implementer answered your report:\n<Resposta ao QA, verbatim>\nRe-verify
+   every criterion you failed in round <r>, plus any PASS that touches the
+   same code path; answer every disputed row with fresh evidence. End with
+   your verdict line.")` (a fresh QA with the round-1 arguments only if the id
+   is gone). If the implementer instead ends with `PIPELINE:FAILED`/`SKIPPED`,
+   treat it as the table says.
+
+**The bridge** (`agent-pipeline`, section The bridge). A stage ending in
+`ASK: <question>`:
+1. `$F talk <n> <asker> <pair> ask "<question + the body's why>"` - roles as
+   `$F agents <n>` prints them (`impl`, `qa`, `impl:p1`, `qa:q1`, ...).
+   Exit 3 (`ASK-LIMIT`): SendMessage the asker "No answer this round: proceed
+   with your best reading and record it as an assumption." and stop there.
+2. Otherwise `SendMessage(to: <pair id>, "Question from your <QA|implementer>
+   on #<n> (round <r>):\n<the asker's body and question, verbatim>\nAnswer
+   with facts you have (commands, outputs, intent of a change), then end
+   with ANSWER: <one-line summary>. Do not change code for this.")`.
+3. On the pair's `ANSWER:` line: `$F talk <n> <pair> <asker> answer
+   "<summary>"` and `SendMessage(to: <asker id>, "Answer from your <pair>:\n
+   <the whole answer, verbatim>\nResume where you stopped and end with your
+   usual line.")`.
+An idle pair answers in seconds; the asker's stage stays as it was on the
+board (`$F set <n> note="ASK <asker> -> <pair>"` while it waits). Never answer
+a question yourself, and never rephrase one: the point is that the two who
+know talk.
 
 After every terminal state: mark the backlog line when the item came from
 one (`$F backlog <file> mark <line> <x|?|!> "<#n, pr-url or reason>"` -
@@ -365,6 +398,10 @@ one (`$F backlog <file> mark <line> <x|?|!> "<#n, pr-url or reason>"` -
 or a file just freed up.
 
 ## 6. Restarting a stage from a previous session
+
+First try the recorded agents (`$F agents <n>`): a `SendMessage` that works
+means the session is the same and nothing needs restarting. Only the ids
+that fail get a fresh agent, as below.
 
 - `implement` with a cut (`$F slice <n> ls` shows parts): parts `done` stay
   done; `running`/`planned` ones get a fresh implementer in their WT
@@ -396,8 +433,11 @@ user come first.
   decisions, the questions themselves.
 - **Failed**: each with what is red and where the log is.
 - Specs that never became issues, with the reason.
-- Worktrees left behind (`$WT_SH ls`): ready items keep theirs until
-  `/flow:merge`; blocked ones stay for the rerun.
+- Worktrees left behind (`$WT_SH ls`): ready items keep theirs (issue WT and
+  QA part WTs) until `/flow:merge`; blocked ones stay for the rerun.
+- Agents: every implementer and QA of a ready item is still alive in THIS
+  session, and `/flow:merge` here sends them one more round if its gate finds
+  something. Say it in one line: merge from this session to keep them.
 
 `/flow:merge` closes the item in `flowctl` (`done`). Items you leave in
 `ready`/`blocked` are visible to the next `/flow:run` through `$F ls`.

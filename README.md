@@ -174,6 +174,10 @@ Atalhos que caem no orquestrador:
 
 Os estágios conversam por `SendMessage`: no round 2, o implementer ainda tem o código na cabeça e o QA ainda tem a evidência do FAIL. Ninguém recomeça do zero, e por isso um round de correção custa uma fração do primeiro.
 
+**Nenhum agente morre antes do merge.** Implementer e QA de cada item (partes incluídas) ficam vivos, parados e sem custo, até o `/flow:merge`: rodadas seguintes, modo headless e o gate do merge voltam aos mesmos agentes. Se o gate do `/flow:merge` acha um problema, ele devolve ao implementer que escreveu o código e retesta com o QA que já conhece a evidência. Agente novo só quando o antigo não existe mais (outra sessão).
+
+**Cada implementer conversa com o seu QA.** O orquestrador repassa as mensagens literalmente, nos dois sentidos: um estágio que precisa de um fato que só o par sabe termina com `ASK: <pergunta>` e recebe a resposta (`ANSWER:`); toda correção termina com uma `## Resposta ao QA` (corrigido em `<sha>` / contestado com reprodução / não reproduz), que o QA recebe junto com o pedido de reteste. Até 2 perguntas por estágio por rodada; no escritório `--realtime` a conversa aparece como balão.
+
 <br>
 
 ## 🧰 Comandos

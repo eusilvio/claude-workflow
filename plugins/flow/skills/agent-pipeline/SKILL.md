@@ -93,12 +93,52 @@ an implementer sits at a depth where the orchestrator can no longer
 target skill inline and say in the report that the stage ran without
 isolation.
 
-## Talking between rounds
+## Agent lifetime - nobody dies before the merge
 
-Interactive `run` continues the same agents with `SendMessage` (id recorded
-in `flowctl`), so QA re-verifies with round 1 still in its head and the
-implementer fixes with the code still in its head. Headless `run` uses fresh
-agents per round; the QA comment on the issue carries everything they need.
+Every implementer and QA agent of an item (parts included) lives until
+`/flow:merge` closes that item. Nothing in the pipeline stops, kills or
+replaces them: no `TaskStop`, and no fresh `Agent()` while the old one still
+answers. An agent that delivered its last line is idle, not gone - it costs
+nothing while idle and keeps the code (implementer) or the evidence (QA) in
+its head. Every agent id goes to `flowctl` the moment `Agent()` returns
+(`impl_agent`, `qa_agent`, `slice ... agent=`, `qapart ... agent=`);
+`flowctl.py agents <n>` lists them.
+
+Later rounds, interactive or headless, and the merge gate continue the SAME
+agents with `SendMessage`. A fresh agent replaces one only when `SendMessage`
+fails because the id is gone (the session that spawned it ended: a resumed
+`run` or a merge in another session); that agent then rebuilds its context
+from the issue's QA reports, so nothing is lost but warmth. Agents exist only
+inside the session that spawned them - say so when the user plans to merge
+from somewhere else.
+
+## The bridge - each implementer talks to its own QA
+
+Each implementer is paired with its QA: `impl <-> qa` for a single item. In
+a split item, `qa:q<k>` asks `impl:p<k>` (it wrote that code) and `qa:int`
+asks the integrator (`impl`); fixes always go to the integrator, which may in
+turn ask a part implementer. They never message each other
+directly - an idle agent does not listen, and a stage that waits for an
+answer in the middle of its work would hang. The orchestrator carries every
+message **verbatim**, both ways, and logs it:
+`flowctl.py talk <n> <from> <to> <ask|answer|reply> "<text>"`.
+
+| Line (last line of a stage) | Means | The orchestrator |
+|---|---|---|
+| `ASK: <question>` | the stage needs a fact only its pair has; the body above says why | `talk ... ask`; exit 3 (`ASK-LIMIT`, 2 asks per stage per round) -> reply "no answer: proceed, record it as an assumption"; else SendMessage the question verbatim to the pair, prefixed `Question from your <QA/implementer> on #<n>:` |
+| `ANSWER: <one-line summary>` | reply to a question; the body above is the answer | `talk ... answer`; SendMessage the whole body verbatim to the asker, prefixed `Answer from your <pair>:`, and the asker resumes where it stopped |
+
+`ASK:` is not a verdict: the asker resumes after the answer and still ends
+with its real line. Use it for facts, not opinions: "is the 20s fixture
+change intentional, it is not committed?", "the exact curl and body for
+criterion 3", "which seed did you use?". Never to negotiate a verdict.
+
+The **fix reply** is the other half of the conversation. The implementer
+ends a fix round with a `## Resposta ao QA` block above its `PR:` line - one
+row per FAIL row and defect: `fixed in <sha>` / `disputed: <reproduction>` /
+`not reproducible: <what I ran>`. The orchestrator logs it (`talk ... reply`)
+and pastes it verbatim into the QA's re-verify message; QA answers every
+`disputed` row with fresh evidence in its next report.
 
 ## Where the automation ends - not negotiable
 

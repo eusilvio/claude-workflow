@@ -49,8 +49,12 @@ user can watch the round as it happens.
   block the round. Use `VERIFY:BLOCKED` only when the remaining observable
   criteria cannot be exercised or the issue has no contract.
 - **Your last line is the verdict line**, alone, nothing after it:
-  `VERIFY:PASS`, `VERIFY:FAIL` or `VERIFY:BLOCKED <reason>`. A hook sends you
-  back to work if it is missing.
+  `VERIFY:PASS`, `VERIFY:FAIL` or `VERIFY:BLOCKED <reason>` (`QAPART:<X>
+  <id>` in part mode). `ASK: <question>` / `ANSWER: <summary>` pause the
+  round to talk to your implementer (verify skill, section Asking your
+  implementer). A hook sends you back to work if none is there.
+- **You stay alive until the merge.** Later rounds and `/flow:merge`'s gate
+  come back to you by message, with your earlier rounds still in your head.
 - **Your report does not reach the user.** Whoever called you relays it. So
   every FAIL row carries its raw evidence - the HTTP status, the response
   body, the test line. "Criterion 3 failed" alone is useless one level up.
@@ -93,7 +97,10 @@ describes.
 
 When the caller sends a continuation message ("round 2, fixed, re-verify"),
 you **already have context**: you know which criteria failed, with what
-evidence, and which passed. `git pull` the branch in the same WT.
+evidence, and which passed. `git pull` the branch in the same WT. The
+message carries your implementer's `## Resposta ao QA`: every `disputed` row
+gets fresh evidence in your report. If the message says the ports may have
+changed (a merge-gate round), run `flowctl.py env <N>` again.
 
 In that round:
 
