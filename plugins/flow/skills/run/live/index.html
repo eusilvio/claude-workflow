@@ -116,6 +116,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     fix: { cx: 0.6, cz: 4.6, w: 6.4, d: 4.6, color: 0x3a3524, name: "OFICINA" },
     ready: { cx: 6.4, cz: 5.3, w: 5, d: 4.6, color: 0x1d3a2e, name: "PRONTO" },
     blocked: { cx: 10.4, cz: 5.3, w: 3, d: 4.6, color: 0x3a1d24, name: "BLOQUEADO" },
+    lobby: { cx: -3.8, cz: 4.3, w: 2.4, d: 6.2, color: 0x2a2540, name: "ESPERA" },
   };
   const SLOTS = {
     spec: [[-9.6, -4.4, Math.PI], [-7, -4.4, Math.PI]],
@@ -196,6 +197,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
       box(0.6, 0.3, 0.35, COL.fail, x - 0.6, 1.07, 3.8); box(0.08, 0.5, 0.08, 0x9aa3bf, x + 0.5, 1.15, 3.8);
       return box(0.3, 0.3, 0.3, new T.MeshLambertMaterial({ color: 0x2a2a2a, emissive: 0 }), x + 0.8, 1.07, 3.8, scene, false);
     });
+    // sala de espera: banquinhos
+    for (let r = 0; r < 6; r++) for (const x of [-4.35, -3.25]) box(0.62, 0.3, 0.5, 0x4a3f66, x, 0.15, 1.9 + r * 0.95);
     readyStack = new T.Group(); readyStack.position.set(8.4, 0, 3.6); scene.add(readyStack);
     box(0.12, 1.6, 0.12, COL.metal, 11.4, 0.8, 3.5); box(1.1, 0.8, 0.08, COL.fail, 11.4, 1.8, 3.5);
     box(0.6, 0.5, 0.6, 0x5a4630, -11.3, 0.25, -7.3); box(0.7, 1, 0.7, 0x2f7a52, -11.3, 1, -7.3);
@@ -254,7 +257,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     }
     return it;
   }
-  function removeItem(it) { freeSlot(it); if (it.a) scene.remove(it.a.g); for (const m of it.crew.values()) { if (m.a) scene.remove(m.a.g); if (m.desk) scene.remove(m.desk.g); } it.crew.clear(); items.delete(it.n); }
+  function dropCrew(it) { for (const [k, m] of it.crew) { lobbyFree(it.n + ":" + k); if (m.a) scene.remove(m.a.g); if (m.desk) scene.remove(m.desk.g); } it.crew.clear(); }
+  function removeItem(it) { freeSlot(it); if (it.a) scene.remove(it.a.g); dropCrew(it); items.delete(it.n); }
 
   // ---------------------------------------------------------------- equipe (um boneco por agente das partes)
   const CREW_OFF = { 1: [0], 2: [-0.6, 0.6], 3: [-1.05, 0, 1.05], 4: [-1.4, -0.47, 0.47, 1.4] };
@@ -270,32 +274,52 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     scene.add(g); return { g, screen };
   }
   function route(p, x, z) { const lane = 0.6; return (p.z > lane) === (z > lane) ? [[x, z]] : [[p.x, lane], [x, lane], [x, z]]; }
+  // sala de espera: quem ainda vai entrar (parte planejada, o QA antes do PR) e quem está vivo esperando a vez
+  const LOBBY = [];
+  for (let r = 0; r < 6; r++) for (const x of [-4.35, -3.25]) LOBBY.push([x, 1.9 + r * 0.95]);
+  const lobbyOcc = new Array(LOBBY.length).fill(null);
+  function lobbyTake(id) { let i = lobbyOcc.indexOf(id); if (i < 0) { i = lobbyOcc.indexOf(null); if (i < 0) i = LOBBY.length - 1; else lobbyOcc[i] = id; } return LOBBY[i]; }
+  function lobbyFree(id) { const i = lobbyOcc.indexOf(id); if (i >= 0) lobbyOcc[i] = null; }
   function crewWanted(it) {
-    if (it.stage === "implement") return Object.values(it.slices).map(s => ({ key: "impl:" + s.id, id: s.id, kind: "impl", state: s.state, brief: s.brief || "", role: s.role }));
-    if (it.stage === "qa" || it.stage === "fix") return it.stage === "qa" ? Object.values(it.qaparts).map(q => ({ key: "qa:" + q.id, id: q.id, kind: "qa", state: q.state, brief: q.brief || (q.scope === "int" ? "checks globais" : ""), role: q.scope })) : [];
-    return [];
+    const out = [];
+    if (it.stage === "implement") Object.values(it.slices).forEach(s => out.push({ key: "impl:" + s.id, id: s.id, kind: "impl", state: s.state, brief: s.brief || "", role: s.role }));
+    if (it.stage === "qa") Object.values(it.qaparts).forEach(q => out.push({ key: "qa:" + q.id, id: q.id, kind: "qa", state: q.state, brief: q.brief || (q.scope === "int" ? "checks globais" : ""), role: q.scope }));
+    // agentes que ainda não começaram ou estão vivos esperando a vez
+    const ghost = (key, id, kind, wait) => out.push({ key, id, kind, state: "waiting", ghost: true, wait });
+    if (["queued", "spec", "implement"].includes(it.stage)) ghost("next:qa", "QA", "qa", "entra depois do PR");
+    if (it.stage === "fix") ghost("next:qa", "QA", "qa", "espera a correção");
+    if (it.stage === "qa") ghost("next:impl", "impl", "impl", "espera o QA");
+    if (it.stage === "queued" && !Object.keys(it.slices).length) ghost("next:impl", "impl", "impl", "entra quando liberar");
+    return out;
   }
   function syncCrew(it, instant) {
     if (!it.a || !it.home || it.leaving) return;
     const want = crewWanted(it), keys = new Set(want.map(w => w.key));
-    for (const [k, m] of it.crew) if (!keys.has(k)) { scene.remove(m.a.g); if (m.desk) scene.remove(m.desk.g); it.crew.delete(k); }
-    const offs = CREW_OFF[Math.min(4, want.length)] || [];
-    want.forEach((w, i) => {
+    for (const [k, m] of it.crew) if (!keys.has(k)) { lobbyFree(it.n + ":" + k); scene.remove(m.a.g); if (m.desk) scene.remove(m.desk.g); it.crew.delete(k); }
+    const desks = want.filter(w => !w.ghost), offs = CREW_OFF[Math.min(4, desks.length)] || [];
+    want.forEach(w => {
       let m = it.crew.get(w.key);
       const fresh = !m;
       if (fresh) { m = { key: w.key, path: [], talk: null, a: makeAgent(it.n, 0.62) }; it.crew.set(w.key, m); }
-      m.a.tag.position.y = 2.3 + (i % 2) * 1.1;
       Object.assign(m, w);
-      const off = offs[i] ?? ((i % 4) - 1.5) * 0.93, row = CREW_ROW + (i >= 4 ? 1.3 : 0);
-      const tx = it.home[0] + off, tz = it.home[1] + row;
-      if (!m.desk) m.desk = makeMiniDesk(w.kind, tx, tz - 0.62);
-      else m.desk.g.position.set(tx, 0, tz - 0.62);
-      m.face = it.face;
+      const lid = it.n + ":" + w.key, waiting = w.ghost || w.state === "planned";
+      let tx, tz;
+      if (!w.ghost) {
+        const i = desks.indexOf(w);
+        const off = offs[i] ?? ((i % 4) - 1.5) * 0.93, row = CREW_ROW + (i >= 4 ? 1.3 : 0);
+        const dx = it.home[0] + off, dz = it.home[1] + row;
+        if (!m.desk) m.desk = makeMiniDesk(w.kind, dx, dz - 0.62); else m.desk.g.position.set(dx, 0, dz - 0.62);
+        m.a.tag.position.y = 2.3 + (i % 2) * 1.1;
+        [tx, tz] = waiting ? lobbyTake(lid) : (lobbyFree(lid), [dx, dz]);
+      } else { [tx, tz] = lobbyTake(lid); }
+      if (waiting) m.a.tag.position.y = 1.2;
+      m.inLobby = waiting; m.face = waiting ? 0 : it.face;
       const pos = m.a.g.position;
-      if (fresh) { if (instant) { pos.set(tx, 0, tz); m.a.g.rotation.y = it.face; } else { pos.copy(it.a.g.position); m.path = route(pos, tx, tz); } }
-      else if (Math.hypot(pos.x - tx, pos.z - tz) > 0.05 && !m.path.length) m.path = route(pos, tx, tz);
+      if (fresh) {
+        if (instant) { pos.set(tx, 0, tz); m.a.g.rotation.y = m.face; }
+        else { pos.set(DOOR[0], 0, DOOR[1]); m.path = route(pos, tx, tz); }   // entra pela porta
+      } else if (Math.hypot(pos.x - tx, pos.z - tz) > 0.05) m.path = route(pos, tx, tz);
     });
-    // o lider (coordenador da issue / integrador) fica no PC dele; a equipe ganha uma fileira de mesinhas
   }
   const CREW_TXT = {
     impl: { planned: "na fila", running: "programando", done: "pronta ✓", failed: "falhou" },
@@ -316,6 +340,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
   }
   function crewTag(it, m) {
     if (m.talk && m.talk.until > Date.now()) return [m.talk.label, "#e6c8ff"];
+    if (m.ghost) return [m.path.length ? "chegando…" : m.wait, "#8d97b3"];
     if (m.path.length) return ["chegando…", "#8d97b3"];
     let txt = CREW_TXT[m.kind][m.state] || m.state;
     if (m.kind === "impl" && m.state === "planned" && it.slices.p0 && it.slices.p0.state !== "done" && m.id !== "p0") txt = "aguarda contrato";
@@ -341,7 +366,7 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
     if (d.parts !== undefined) it.parts = d.parts;
     if (Array.isArray(d.slices)) it.slices = Object.fromEntries(d.slices.map(x => [x.id, x]));
     if (Array.isArray(d.qaparts)) it.qaparts = Object.fromEntries(d.qaparts.map(x => [x.id, x]));
-    if (it.stage === "done") { it.leaving = true; freeSlot(it); it.sector = null; if (it.a) { const p = it.a.g.position; it.path = (p.z > 0.6) ? [[DOOR[0], DOOR[1]]] : [[p.x, 0.6], [DOOR[0], 0.6], [DOOR[0], DOOR[1]]]; } else removeItem(it); return; }
+    if (it.stage === "done") { dropCrew(it); it.leaving = true; freeSlot(it); it.sector = null; if (it.a) { const p = it.a.g.position; it.path = (p.z > 0.6) ? [[DOOR[0], DOOR[1]]] : [[p.x, 0.6], [DOOR[0], 0.6], [DOOR[0], DOOR[1]]]; } else removeItem(it); return; }
     if (prev !== it.stage) { it.waitOn = []; if (it.stage !== "queued") it.user = false; }
     setSector(it, SECTOR_OF[it.stage] || "gate", instant);
     if (!instant && prev !== it.stage) {
@@ -464,7 +489,8 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
       <div class="qa-mini">${cells.map(s => `<span class="${s}"></span>`).join("")}</div>
       ${it.live ? `<a class="btn open" target="_blank" rel="noopener">Abrir QA ao vivo</a>` : `<button class="open" type="button" disabled>QA ao vivo desligado</button>`}`;
     const crewTxt = [...Object.values(it.slices).map(x => `${x.id} ${CREW_TXT.impl[x.state] || x.state}`), ...Object.values(it.qaparts).map(x => `${x.id} ${CREW_TXT.qa[x.state] || x.state}`)].join(" · ");
-    d.querySelector(".crew").textContent = crewTxt || "—";
+    const waitTxt = [...it.crew.values()].filter(m => m.inLobby).map(m => `${m.id} ${m.ghost ? m.wait : "aguarda a vez"}`).join(" · ");
+    d.querySelector(".crew").textContent = [crewTxt, waitTxt && "na espera: " + waitTxt].filter(Boolean).join(" · ") || "—";
     d.querySelector(".ttl").textContent = it.title; d.querySelector(".nt").textContent = noteOf(it) || "—";
     if (/^https:\/\/github\.com\//.test(it.pr)) { const a = document.createElement("a"); a.href = it.pr; a.target = "_blank"; a.rel = "noopener"; a.textContent = it.pr.replace(/^https:\/\/github\.com\//, ""); const dd = d.querySelector(".pr"); dd.textContent = ""; dd.appendChild(a); }
     if (it.live && /^http:\/\/127\.0\.0\.1:\d+\/$/.test(it.live)) d.querySelector("a.open").href = it.live;
@@ -546,14 +572,17 @@ h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0
           ca.legs.forEach((l, i) => { l.rotation.x = cw && !reduce ? Math.sin(ph2 + (i % 2) * Math.PI) * 0.6 : 0; });
           ca.arms[0].position.y = 0.78 + (busy && !reduce ? Math.max(0, Math.sin(t * 14 + ph2)) * 0.14 : 0);
           ca.arms[1].position.y = 0.78 + (busy && !reduce ? Math.max(0, Math.sin(t * 14 + ph2 + Math.PI)) * 0.14 : 0);
-          cp.y = busy && !reduce ? Math.abs(Math.sin(t * 7 + ph2)) * 0.04 : 0;
+          cp.y = (m.inLobby && !cw ? 0.3 : 0) + (busy && !reduce ? Math.abs(Math.sin(t * 7 + ph2)) * 0.04 : 0);
           const cbad = ["failed", "blocked"].includes(m.state);
-          ca.bodyMat.color.setHex(cbad ? COL.blocked : m.kind === "qa" ? 0x6f9bd8 : COL.clay);
+          ca.bodyMat.color.setHex(cbad ? COL.blocked : m.ghost ? (m.kind === "qa" ? 0x4f6a93 : 0x9a6248) : m.kind === "qa" ? 0x6f9bd8 : COL.clay);
           ca.darkMat.color.setHex(cbad ? 0x7a3d44 : m.kind === "qa" ? 0x4a6fa8 : COL.clayD);
           ca.ring.visible = sel === it.n;
           if (m.desk) { const on = busy; m.desk.screen.material.emissive.setHex(on ? (m.kind === "qa" ? COL.pass : COL.glow) : m.state === "done" ? 0x1d4a33 : 0x000000); m.desk.screen.material.emissiveIntensity = on ? (reduce ? 0.7 : 0.5 + Math.abs(Math.sin(t * 6 + ph2)) * 0.5) : 0.6; }
           const [ct, cc] = crewTag(it, m), ck = ct + cc;
-          if (ck !== ca.tagStr) { ca.tagStr = ck; ca.tag.userData.draw([{ text: `#${it.n}·${m.id}`, font: "700 40px 'Pixelify Sans', monospace", color: "#ffe2d4", y: 34 }, { text: ct, font: "500 26px 'IBM Plex Sans', sans-serif", color: cc, y: 84 }]); }
+          const lob = m.inLobby && !cw, lk = ck + lob;
+          if (lk !== ca.tagStr) { ca.tagStr = lk; ca.tag.userData.draw(lob
+            ? [{ text: `#${it.n}·${m.id}`, font: "700 34px 'Pixelify Sans', monospace", color: m.kind === "qa" ? "#9cc8ff" : "#f0a183", y: 84 }]
+            : [{ text: `#${it.n}·${m.id}`, font: "700 40px 'Pixelify Sans', monospace", color: "#ffe2d4", y: 34 }, { text: ct, font: "500 26px 'IBM Plex Sans', sans-serif", color: cc, y: 84 }]); }
         }
       }
       for (const sector of ["implement", "qa", "fix", "spec"]) (screens[sector] || []).forEach((m, i) => {
