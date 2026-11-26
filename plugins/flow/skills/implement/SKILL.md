@@ -1,6 +1,6 @@
 ---
 name: implement
-description: Read a GitHub issue (or a local spec in .flow/specs) and implement it - bug or feature. Runs lint/typecheck/tests scoped to the diff, opens the PR with Closes #N (or Flow-Spec: N). With --agent, chains QA as a background subagent in its own worktree and loops on FAIL.
+description: Read a GitHub issue and implement it - bug or feature. Runs lint/typecheck/tests scoped to the diff, opens the PR with Closes #N. With --agent, chains QA as a background subagent in its own worktree and loops on FAIL.
 argument-hint: <issue-number> [--auto] [--agent] [--here] [--contract | --slice <id> | --integrate]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), AskUserQuestion
 model: sonnet
@@ -78,7 +78,7 @@ slice only makes sense inside it.
   and 7. **Do not run lint, typecheck, test suites, builds or bundle checks**:
   every part was already graded by its own QA, and the `int` QA runs the full
   suite on the integrated branch right after you. Your job is only to join the
-  parts (merge, seams, shared files, generated artifacts) and open one PR with `Closes #N` (or `Flow-Spec: N`), ending with
+  parts (merge, seams, shared files, generated artifacts) and open one PR with `Closes #N`, ending with
   `PR: <url>`. After the PR is open, delete the slice branches on the remote
   (`git push origin --delete <branch>` for each). Later QA rounds come to
   you: fix on the issue branch like any implementer.
@@ -136,15 +136,15 @@ Resolve GitHub issue: #N
 
 ## 1. Read the issue
 
+In ONE parallel message run BOTH:
 ```
-${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py spec view N --json
+gh repo view --json nameWithOwner -q .nameWithOwner
+gh issue view N --json number,title,body,labels,comments,assignees
 ```
-It returns `number,title,body,state,labels,comments,url,local` from the
-GitHub issue or, when `local` is true, from the local spec
-`.flow/specs/N.md` of the main checkout (no GitHub issue exists then - never
-call `gh issue ...` for it). Every comment below goes through
-`flowctl.py spec comment N <<'FLOW_TXT' ... FLOW_TXT`, which posts on the
-issue or appends to the local spec.
+(keep the first result as REPO for later `gh issue comment` calls.)
+
+Never use `gh issue view` without `--json` fields - the default query fetches
+`projectCards` (deprecated, exits 1).
 
 **Spec source:**
 The issue body IS the contract - including its `## Implementer notes` section
@@ -193,7 +193,7 @@ forbidden regardless of how obvious the choice seems.
    item), adopt those resolutions and proceed to step 3.
 2. If any item lacks a recorded resolution, do NOT implement. Post a comment
    listing each unresolved item with your recommended option
-   (`flowctl.py spec comment N`), end with the exact line
+   (`gh issue comment N -R $REPO --body "..."`), end with the exact line
    `PIPELINE:SKIPPED open-decisions` and stop. The user resolves and reruns
    `/flow:implement N` interactively.
 
@@ -284,7 +284,7 @@ criteria - not just in the chat output.
 ## 6. Comment decisions on the issue
 
 Before opening the PR, post a comment explaining non-obvious implementation
-decisions (`flowctl.py spec comment N`). Include only what is
+decisions (`gh issue comment N -R $REPO --body "..."`). Include only what is
 not self-evident from the diff:
 - Why an approach was chosen over alternatives considered
 - Tradeoffs accepted (e.g. performance vs simplicity)
@@ -298,15 +298,14 @@ Skip if implementation followed the issue exactly with no forks.
 this PR - a decision between real alternatives, a business rule the issue
 settled that applies beyond this feature, a mistake with a rule that
 prevents it - also becomes a note (format and dedupe in the `brain` skill),
-with `source: "#N"` (`"spec N"` for a local spec) and anchors to the files it describes. The issue
+with `source: "#N"` and anchors to the files it describes. The issue
 comment keeps the story; the note keeps the rule. Most PRs add zero notes.
 
 ## 7. Deliver
 
 Follow the `pr-delivery` skill: commit in the repo's style, create the branch
-(inside the worktree; in the current checkout only with `--here`), open the PR with the line
-`flowctl.py spec ref N` prints (`Closes #N`, or `Flow-Spec: N` for a local
-spec) against the resolved base. Do not close the issue or the spec by hand.
+(inside the worktree; in the current checkout only with `--here`), open the PR with `Closes #N` against the resolved
+base. Do not close the issue by hand.
 
 The final response MUST contain the line `PR: <pr-url>` (the pr-delivery
 skill already prints it) - in autonomous mode the pipeline parses that line.
