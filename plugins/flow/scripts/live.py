@@ -253,6 +253,7 @@ def serve_run():
 
     if not os.path.exists(path):
         open(path, "a").close()
+    os.utime(path, None)  # a partida conta como atividade: sem isso, log velho + nenhuma issue ativa = sai na hora
     run_server(PORT_BASE + 3, make_handler(lambda: open(RUN_PAGE, encoding="utf-8").read(), path, snapshot, from_end=True), marker, should_exit)
 
 
