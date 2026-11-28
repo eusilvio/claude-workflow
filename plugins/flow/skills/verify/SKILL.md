@@ -528,6 +528,10 @@ name pending traps by title (`T? <title>`).
 
 ## Asking your implementer (`ASK:`)
 
+Workflow mode (your prompt says so): your implementer is not alive and
+nobody carries messages. Never end with `ASK:`; grade with your best reading
+and write the assumption in the report, under the criterion it affects.
+
 Under `/flow:run` your implementer is alive and the orchestrator carries
 messages between you (`agent-pipeline`, section The bridge). When a fact only
 the implementer has decides how you grade - an uncommitted change you can

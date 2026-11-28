@@ -1,7 +1,7 @@
 ---
 name: implement
-description: Read a GitHub issue (or a local spec in .flow/specs) and implement it - bug or feature. Runs lint/typecheck/tests scoped to the diff, opens the PR with Closes #N (or Flow-Spec: N). With --agent, chains QA as a background subagent in its own worktree and loops on FAIL.
-argument-hint: <issue-number> [--auto] [--agent] [--here] [--contract | --slice <id> | --integrate]
+description: Read a GitHub issue (or a local spec in .flow/specs) and implement it - bug or feature. Runs lint/typecheck/tests scoped to the diff, opens the PR with Closes #N (or Flow-Spec: N). With --agent, chains QA as a background subagent in its own worktree and loops on FAIL; with --workflow, the same chain runs as a Workflow.
+argument-hint: <issue-number> [--auto] [--agent | --workflow] [--here] [--contract | --slice <id> | --integrate]
 allowed-tools: Bash(gh:*), Bash(git:*), Bash(pnpm:*), Bash(npx:*), Bash(npm:*), Bash(bun:*), Bash(yarn:*), Bash(make:*), Bash(docker:*), Bash(tsx:*), Bash(cd:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Edit, Write, Grep, Glob, Skill, Agent, SendMessage, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), AskUserQuestion
 model: sonnet
 ---
@@ -13,8 +13,8 @@ use it everywhere below. If the arguments contain `--auto`, you are in
 **AUTONOMOUS MODE**: no user is watching, you cannot ask questions. Autonomous
 mode changes steps 2 and 5 as described there; everything else is identical.
 
-If the arguments contain `--agent`, do NOT implement here. Invoke the `Skill`
-tool with skill `flow:run` and args `#N` plus any `--auto`, `--merge`, `--realtime`,
+If the arguments contain `--agent` or `--workflow`, do NOT implement here. Invoke the `Skill`
+tool with skill `flow:run` and args `#N` plus any `--workflow`, `--auto`, `--merge`, `--realtime`,
 `--jobs`/`--parts`/`--no-slice` from your own arguments (never read its file and follow it
 inline: this skill runs on Sonnet, and the orchestrator must run on the Opus
 its own frontmatter pins): the orchestrator gates the issue, spawns `flow:implementer` and
@@ -332,6 +332,10 @@ block and the `PR:` line (section below).
 Under `/flow:run` your QA agent is alive and the orchestrator carries
 messages between you (`agent-pipeline`, section The bridge).
 
+- **Workflow mode** (your prompt says so): there is no bridge and no live
+  QA to ask. Never end with `ASK:`; take your best reading, write it as an
+  assumption in the report and go on. The `## Resposta ao QA` block still
+  ends every fix round: the script hands it to the next QA.
 - **Asking:** when a FAIL row cannot be reproduced from what is written, or a
   criterion is ambiguous in a way only the grader can settle, end with
   `ASK: <question>` (the why in a line above). You get the answer as a

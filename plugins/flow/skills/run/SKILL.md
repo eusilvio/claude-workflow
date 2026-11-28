@@ -1,8 +1,8 @@
 ---
 name: run
-description: Orchestrate the flow pipeline for one or many items - existing issues (#N), descriptions (fix:/feat:) or a backlog file. Writes specs through flow:spec, gates each issue, schedules implement + QA in parallel without file overlap, runs the fix/QA loop and stops every item at "ready to merge" or with the reason it needs a human. With --merge, squash-merges each item whose QA passed clean and removes its worktrees.
-argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--local] [--jobs K] [--parts P] [--no-slice] [--auto] [--merge] [--headless] [--realtime] [--agents K]
-allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/live.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Grep, Glob, Agent, SendMessage, AskUserQuestion, Skill
+description: Orchestrate the flow pipeline for one or many items - existing issues (#N), descriptions (fix:/feat:) or a backlog file. Writes specs through flow:spec, gates each issue, schedules implement + QA in parallel without file overlap, runs the fix/QA loop and stops every item at "ready to merge" or with the reason it needs a human. With --merge, squash-merges each item whose QA passed clean and removes its worktrees. With --workflow, specs and each issue's implement/QA loop run as Workflows instead of background agents.
+argument-hint: <#N | "fix: ..." | "feat: ..."> ... [--backlog <file>] [--local] [--jobs K] [--parts P] [--no-slice] [--auto] [--merge] [--headless] [--realtime] [--agents K] [--workflow]
+allowed-tools: Bash(gh:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/live.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Read, Write, Grep, Glob, Agent, SendMessage, AskUserQuestion, Skill, Workflow
 model: opus
 ---
 
@@ -86,6 +86,14 @@ Arguments:
   at `ready`, never merges, and a `NEEDS USER:` that needs something only a
   human has (a credential, an account, a payment) still stops the item.
   `--agent` in the arguments is a leftover of the stage skills: ignore it.
+- `--workflow` - the stages run inside **Workflows** instead of background
+  agents: one `flow-specs` run for the descriptions (step 1) and one
+  `flow-item` run per issue (implement -> QA -> fix loop, section 4.7). The
+  user typed the flag, so that is their opt-in to the Workflow tool. Implies
+  `--no-slice`; with `--realtime` you get the office only, never live mode.
+  Ignored with `--headless` (a Workflow runs in the background and its
+  notification may never arrive in `claude -p`): run the waves and say so in
+  the final report.
 - `--headless` - no user and no notifications (`claude -p`, `pipeline.sh`).
   Implies `--auto` for every choice that has a recommendation.
   Changes how stages are spawned (step 4) and what happens at gates (step 2).
@@ -125,6 +133,13 @@ spawning its spec - `$F init 9000<k> stage=spec kind=<fix|feat> note="spec:
 <short>"` (k = 01, 02...) - so the spec agent shows in the SPEC sector. When
 its `ISSUE:<n>` (or `SKIPPED`/`FAILED`) arrives, `$F done 9000<k> done` before
 `$F init <n>`.
+
+**With `--workflow`**, do not spawn them: start ONE Workflow with
+`scriptPath: ${CLAUDE_PLUGIN_ROOT}/workflows/flow-specs.js` and `args` = an
+array of `{ kind: "fix" | "feat", description, local, source }` (source =
+`<file>:<line>` for a backlog item), end your turn and wait for its
+notification. It returns one `{ description, line, files }` per item: `line`
+is the spec's last line and `files` its `FILE:` lines - read them as below.
 
 Specs run in the foreground (they are the input of everything else). From
 each report take the last line and the `FILE:` lines:
@@ -520,6 +535,65 @@ yours in live mode either.
 - Every `Agent()` prompt in live mode ends with: "Live mode: `FLOW_ISSUE=<n>`,
   your role is `<impl:p1|qa:q1|...>`" - the stage uses it for `flowctl` calls.
 
+## 4.7 Workflow mode (`--workflow`)
+
+Each item runs as ONE Workflow instead of background agents. What does not
+change: specs (step 1, through `flow-specs`), the gate (2), scheduling with
+`--jobs` and `$F overlap` (3), the board (7), merge (5.5) and the final report
+(8). What changes: steps 3.5, 4, 4.5 and the fix round of 5 are the script's,
+not yours, and there is no bridge (stages are told to record an assumption
+instead of `ASK:`).
+
+**Start an item** (step 3 allowed it, worktree created, `$F set <n>
+stage=implement wt=$WT round=0`):
+```
+Workflow(scriptPath: "${CLAUDE_PLUGIN_ROOT}/workflows/flow-item.js",
+         args: { n: <n>, wt: "<WT>", base: "<base>", flowctl: "<$F path>",
+                 qaEnv: <true when `$F qa-env recipe` exits 0>, local: <bool> })
+```
+Pass `args` as a JSON object, never a string. Record the run id it returns:
+`$F set <n> note="workflow <runId>"`. Start every item step 3 allows in ONE
+message, then end the turn with the board. Each run notifies on completion;
+react to it (below) and end the turn again. Never poll, never guess a result.
+
+**Inside the run** (`flow-item.js`, read it before changing this section):
+`flow:implementer` -> on `PR:` a `flow:qa` round -> on `VERIFY:FAIL` a fresh
+`flow:implementer` with the QA report verbatim as mandatory scope, its
+`## Resposta ao QA` goes to the next QA verbatim -> at most 3 QA rounds.
+It stops by itself on the mechanical stop rules of step 5 (cap ->
+`VERIFY:BLOCKED qa-loop-exhausted`; the same criteria failing again ->
+`VERIFY:BLOCKED spec-suspect: <ids>`). Stage agents update the board with
+`$F set <n> stage=... round=...` as they start; with `qaEnv` the QA agent
+boots the shared environment itself (`$F qa-env <n> up|rebuild`). Every
+round is a fresh agent: nothing lives after the run ends.
+
+**On the notification** the result is `{ n, outcome, pr, rounds, failIds,
+history, report }`. `$F set <n> pr=<pr> round=<rounds>` (branch from
+`gh pr view <pr> --json headRefName`), then treat `outcome` as the last line
+in the step 5 table: `VERIFY:PASS` -> verdict and `ready` (or 5.5 with
+`--merge`); `VERIFY:BLOCKED <r>` -> `blocked` with `note=<r>`, and a
+`spec-suspect` or `qa-loop-exhausted` carries `failIds` and `report` to the
+user; `PIPELINE:SKIPPED|FAILED <r>` as the table says. `report` is the tail of
+the last stage's output: relay its evidence, the full QA report is on the
+issue (`$F spec qa <n>`). A run that errors or is stopped -> step 6 restart.
+
+**Judgment you still own.** The script stops only on mechanical rules. Before
+marking `ready`, read the last QA report once (`$F spec qa <n>`): an
+`UNVERIFIED` row or a disputed row the QA did not answer goes to the user as
+in step 8. A `spec-suspect` you disagree with (the ids repeat but the
+evidence changed) may get one more run: `start: "fix"`, below.
+
+**Run again from a later point** - same script, more args:
+- `start: "qa", pr: "<url>", round: <r>` - only QA from round `r` (after
+  `gh pr update-branch`, a base that moved under a ready item, step 5.5).
+- `start: "fix", pr: "<url>", round: <r>, note: "<what to fix>"` - a fix
+  then QA from round `r`: a merge conflict ("merge <base> into the branch,
+  resolve, push"), a critical finding of your diff review (verbatim), a
+  restart in `fix`.
+- `start: "implement", note: "A previous run may have left commits in this
+  worktree: continue from them, do not start over."` - restart in
+  `implement` with no PR.
+
 ## 5. React to each result
 
 Read the LAST line of the report.
@@ -622,7 +696,7 @@ items reached PASS.
 |---|---|
 | `MERGE:DONE <url> <sha>` | merged. Run the `flow:learn` skill as `/flow:merge` step 6 decides (`--playbook --auto` when traps are pending; `--from <n> --auto` only on a signal). Then **re-check the other items** (below). |
 | `MERGE:WAIT ci-pending` | `$F set <n> note="merge: CI rodando"`; start `gh pr checks <pr> --watch` with `run_in_background: true` (headless: in the foreground) and run `$F merge <n>` again when it exits. |
-| `MERGE:BEHIND` / `MERGE:CONFLICT` | `gh pr update-branch <pr>` (BEHIND); a conflict, or an update that fails, goes to the implementer by SendMessage ("merge main into the branch and resolve; push"). Then `$F qa-env <n> rebuild` and a QA round on what the base change touched; PASS comes back here. |
+| `MERGE:BEHIND` / `MERGE:CONFLICT` | `gh pr update-branch <pr>` (BEHIND); a conflict, or an update that fails, goes to the implementer by SendMessage ("merge main into the branch and resolve; push"). Then `$F qa-env <n> rebuild` and a QA round on what the base change touched; PASS comes back here. With `--workflow`: a `flow-item` run with `start: "qa"` (BEHIND) or `start: "fix"` and the conflict as `note` (section 4.7). |
 | `MERGE:BLOCKED <reason>` | `$F set <n> note="merge bloqueado: <reason>"`; `$F done <n> ready`. `unverified` and `qa-*` need the user; `qa-desatualizado` means commits landed after QA: one QA round on the delta, then back here. |
 | `MERGE:FAILED <reason>` | `$F set <n> note="merge falhou: <reason>"`; `$F done <n> ready`; relay. |
 
@@ -637,7 +711,9 @@ its merge: its PASS was given on the old base. Otherwise it merges as is.
 
 First try the recorded agents (`$F agents <n>`): a `SendMessage` that works
 means the session is the same and nothing needs restarting. Only the ids
-that fail get a fresh agent, as below.
+that fail get a fresh agent, as below. With `--workflow` there are no agent
+ids: each restart below is a `flow-item` run with the matching `start`
+(section 4.7), and the `qa` round comes from `$F spec qa <n> --count` + 1.
 
 - `implement` with a cut (`$F slice <n> ls` shows parts): parts `done` stay
   done; `running`/`planned` ones get a fresh implementer in their WT
@@ -681,7 +757,11 @@ With `--realtime`, stop the office first: `${CLAUDE_PLUGIN_ROOT}/scripts/live.py
   QA part WTs) until `/flow:merge`; blocked ones stay for the rerun.
 - Agents: every implementer and QA of a ready item is still alive in THIS
   session, and `/flow:merge` here sends them one more round if its gate finds
-  something. Say it in one line: merge from this session to keep them.
+  something. Say it in one line: merge from this session to keep them. With
+  `--workflow` no agent outlives its run: say that `/flow:merge` will use
+  fresh agents if its gate needs another round.
+- With `--workflow`: the run id of each item, and every flag you ignored
+  (`--headless`, live mode of `--realtime`, slicing) with the reason.
 
 `/flow:merge` closes the item in `flowctl` (`done`). Items you leave in
 `ready`/`blocked` are visible to the next `/flow:run` through `$F ls`.

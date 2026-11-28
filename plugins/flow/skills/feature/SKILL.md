@@ -1,7 +1,7 @@
 ---
 name: feature
-description: Investigate the surrounding code and open a well-specified new-feature issue. With --agent, chains implementation + QA as background subagents in a dedicated worktree.
-argument-hint: <short feature description> [--local] [--agent [--auto] [--merge] [--realtime]]
+description: Investigate the surrounding code and open a well-specified new-feature issue. With --agent, chains implementation + QA as background subagents in a dedicated worktree; with --workflow, the same chain runs as a Workflow.
+argument-hint: <short feature description> [--local] [--agent | --workflow [--auto] [--merge] [--realtime]]
 allowed-tools: Bash(gh issue:*), Bash(gh repo:*), Bash(git:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/wt.sh:*), Read, Grep, Glob, Task, Agent, SendMessage, AskUserQuestion, Bash(${CLAUDE_PLUGIN_ROOT}/scripts/codemap.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/brain.py:*), Bash(${CLAUDE_PLUGIN_ROOT}/scripts/flowctl.py:*), Write, Skill
 ---
 
@@ -10,8 +10,8 @@ autonomously. Do NOT write code. Your only output is the issue.
 
 Description: $ARGUMENTS
 
-If the arguments contain `--agent` (and `--auto`, `--merge`, `--realtime`, ...), strip those tokens from the description and
-run step 6 after opening the issue.
+If the arguments contain `--agent` or `--workflow` (and `--auto`, `--merge`, `--realtime`, ...), strip those tokens from the description and
+run step 6 after opening the issue. `--workflow` counts as `--agent` and is forwarded to the orchestrator.
 
 ## Speed rules (every step)
 
@@ -148,17 +148,18 @@ ISSUE:<number>
 
 (e.g. `ISSUE:231`). Pipeline scripts parse this line - no trailing text after it.
 
-## 6. Chain the implementation (`--agent` only)
+## 6. Chain the implementation (`--agent` / `--workflow` only)
 
 You wrote the spec; you do not drive the implementation by hand. Hand the
 issue to the orchestrator by invoking the `Skill` tool with skill `flow:run`
-and args `#<number>` plus any `--auto`, `--merge`, `--realtime`, `--parts`,
+and args `#<number>` plus any `--workflow`, `--auto`, `--merge`, `--realtime`, `--parts`,
 `--no-slice` from your own arguments (add `--headless` when `AskUserQuestion` is unavailable,
 e.g. under `claude -p`). Invoke it, do not read its file and follow it
 inline: the skill pins the orchestrator to Opus, reading the file would keep
 your current model. It gates the
 issue, creates the worktree, spawns `flow:implementer` and `flow:qa` as
-background subagents, runs the fix/QA loop and stops at "ready to merge".
+background subagents (with `--workflow`, inside one Workflow per issue), runs
+the fix/QA loop and stops at "ready to merge".
 
 Do NOT implement the issue yourself, even through the orchestrator's steps:
 the head that invented a wrong assumption implements around it instead of

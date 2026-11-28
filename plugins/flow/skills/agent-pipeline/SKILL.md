@@ -199,6 +199,31 @@ agentId) and from then on they `SendMessage(to: <agentId>)` each other:
   `model:` frontmatter of `agents/*.md` (orchestrator: its own session model,
   `live.py start --model`), and the office labels each figure with it.
 
+## Workflow mode (`--workflow`)
+
+`--workflow` on any command that takes `--agent` means the same chain, run as
+Workflows instead of background agents: `/flow:run` starts
+`workflows/flow-specs.js` for descriptions and one `workflows/flow-item.js`
+per issue (implement -> QA -> fix, cap 3 rounds, stop on spec-suspect). The
+stage contracts do not change - same agents (`agentType: flow:implementer`,
+`flow:qa`, `flow:spec`), same prompt prefixes, same last lines - with three
+differences:
+
+- **No bridge.** The prompt says "Workflow mode": a stage never ends with
+  `ASK:`/`ANSWER:`; it records an assumption and goes on. The fix round's
+  `## Resposta ao QA` still reaches the next QA verbatim (the script carries
+  it).
+- **No agent lifetime.** Every round is a fresh agent and nothing lives after
+  the run: the documented fallback (rebuild context from the issue's QA
+  reports) is the normal path. `/flow:merge` uses fresh agents too.
+- **Board by the stages.** Each stage runs `flowctl.py set <n> stage=...
+  round=...` first, and the QA boots the shared environment itself
+  (`flowctl.py qa-env <n> up|rebuild`) when the repo has a recipe.
+
+Not in workflow mode: slicing (implies `--no-slice`), live pairs of
+`--realtime` (office only), and `--headless` (ignored: a Workflow's
+completion notification may never arrive in `claude -p`).
+
 ## Where the automation ends - not negotiable
 
 The chain stops at `VERIFY:PASS`. It does NOT merge, does not push to the
