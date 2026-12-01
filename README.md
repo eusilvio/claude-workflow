@@ -89,6 +89,16 @@ claude plugin install flow@claude-workflow
 
 Pronto. Na próxima sessão os comandos `/flow:*` aparecem no menu e os hooks já estão ativos.
 
+Num projeto que já existe, rode uma vez dentro do repo:
+
+```text
+/flow:init            # GitHub: confere gh, CLAUDE.md, cérebro, playbook de QA e labels
+/flow:init --local    # sem GitHub: specs e cérebro locais, fora do git
+/flow:init --check    # só o relatório do que falta, sem escrever nada
+```
+
+Ele detecta os comandos de lint, typecheck e teste, completa o `CLAUDE.md`, cria o [cérebro](#brain) e o `qa-playbook.md` e termina com uma checklist. Pergunta antes de escrever e nunca commita: você revisa o diff e commita.
+
 <details>
 <summary><b>Pré-requisitos e acesso ao repo privado</b></summary>
 
@@ -200,6 +210,7 @@ Os estágios conversam por `SendMessage`: no round 2, o implementer ainda tem o 
 
 | | Comando | Faz | Termina com |
 |:-:|---|---|---|
+| 🧭 | `/flow:init [--local] [--check]` | Prepara um repo existente: confere git, `gh` e o remote, detecta lint/typecheck/teste (CLAUDE.md, `package.json`, Makefile, `pyproject`, CI), completa o `CLAUDE.md` com os comandos e a base do PR, cria o cérebro e o `qa-playbook.md` com o Setup preenchido, mede a cobertura do File Map e cria as labels que `/flow:issue` e `/flow:feature` usam. Idempotente; pergunta antes de escrever e nunca commita | `INIT:READY` · `INIT:PARTIAL <falta>` · `INIT:FAILED <motivo>` |
 | 📝 | `/flow:issue <descrição>` | Investiga o código e abre issue de correção ou melhoria: mapa `path:linha`, contratos entre camadas, decisões em aberto, critérios com `verify:` | `ISSUE:<n>` |
 | ✨ | `/flow:feature <descrição>` | Para o que ainda não existe: onde vai morar, qual padrão espelhar, o que é MVP e o que fica de fora | `ISSUE:<n>` |
 | 🔨 | `/flow:implement <n> [--here]` | Gate de decisões em aberto, implementação no worktree da issue (`--here`: no checkout atual), self-review, checks escopados ao diff e PR com `Closes #n` | `PR: <url>` |
@@ -513,6 +524,8 @@ O hook de modelo segue a mesma precedência do Claude Code (`CLAUDE_CODE_SUBAGEN
 <br>
 
 ## 📦 O que o seu repo precisa ter
+
+O `/flow:init` confere cada item abaixo, completa o que dá para completar sozinho e lista o resto.
 
 | | Para quê |
 |---|---|
