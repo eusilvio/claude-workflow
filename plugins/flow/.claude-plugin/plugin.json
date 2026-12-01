@@ -1,0 +1,115 @@
+{
+  "name": "flow",
+  "version": "2.23.0",
+  "description": "Reliability layer for code that agents write: issue with verifiable criteria -> implement -> QA with evidence -> human approval. Each stage runs in its own context; whoever implements never grades. Merge is always human.",
+  "author": {
+    "name": "Silvio Campos",
+    "url": "https://github.com/eusilvio"
+  },
+  "homepage": "https://eusilvio.github.io/claude-workflow/",
+  "repository": "https://github.com/eusilvio/claude-workflow",
+  "license": "MIT",
+  "keywords": [
+    "workflow",
+    "github",
+    "issues",
+    "qa",
+    "worktree",
+    "agents"
+  ],
+  "engines": {
+    "claude-code": ">=2.1.333"
+  },
+  "network": {
+    "hosts": [
+      "cdnjs.cloudflare.com",
+      "fonts.googleapis.com",
+      "fonts.gstatic.com"
+    ]
+  },
+  "userConfig": {
+    "block_ai_coauthor": {
+      "type": "boolean",
+      "title": "Bloquear coautoria de IA nos commits",
+      "description": "Nega git commit com trailer Co-Authored-By de IA (preferência pessoal; desligado por padrão).",
+      "default": false
+    },
+    "biome_on_edit": {
+      "type": "boolean",
+      "title": "Biome a cada edição",
+      "description": "Roda o biome local no arquivo editado e devolve só os erros das linhas mudadas (repos com biome.json).",
+      "default": false
+    },
+    "announce_model": {
+      "type": "boolean",
+      "title": "Anunciar o modelo",
+      "description": "Mostra qual modelo vai rodar antes de cada agente, skill ou comando.",
+      "default": false
+    },
+    "max_agents": {
+      "type": "number",
+      "title": "Agentes trabalhando ao mesmo tempo",
+      "description": "Teto do modo vivo do /flow:run (--agents).",
+      "default": 6,
+      "min": 1,
+      "max": 32
+    },
+    "heavy_slots": {
+      "type": "number",
+      "title": "Vagas para comandos pesados",
+      "description": "Suíte completa, build e tsc -b em paralelo; 0 = automático (núcleos/4).",
+      "default": 0,
+      "min": 0,
+      "max": 64
+    },
+    "port_base": {
+      "type": "number",
+      "title": "Porta base",
+      "description": "Cada issue usa porta_base + 10*slot + 1 (API) e + 2 (web).",
+      "default": 3900,
+      "min": 1024,
+      "max": 60000
+    },
+    "spec_base": {
+      "type": "number",
+      "title": "Primeiro número de spec local",
+      "description": "Numeração das specs em .flow/specs (modo --local).",
+      "default": 7001,
+      "min": 1,
+      "max": 9999999
+    },
+    "qaenv_timeout": {
+      "type": "number",
+      "title": "Timeout do ambiente de QA (s)",
+      "description": "Quanto a receita .flow/qa-env.sh pode levar para subir o app.",
+      "default": 1200,
+      "min": 60,
+      "max": 7200
+    },
+    "merge_auth_ttl_hours": {
+      "type": "number",
+      "title": "Validade do --merge (horas)",
+      "description": "Depois disso o /flow:run --merge precisa ser digitado de novo. Cada autorização vale uma vez por item.",
+      "default": 8,
+      "min": 1,
+      "max": 168
+    },
+    "pipeline_jobs": {
+      "type": "number",
+      "title": "Itens em paralelo no pipeline.sh",
+      "description": "Itens em implementação/QA ao mesmo tempo no backlog headless.",
+      "default": 3,
+      "min": 1,
+      "max": 16
+    },
+    "pipeline_budget_usd": {
+      "type": "number",
+      "title": "Teto de gasto do pipeline.sh (USD)",
+      "description": "--max-budget-usd da sessão headless; 0 desliga.",
+      "default": 25,
+      "min": 0,
+      "max": 1000
+    }
+  },
+  "icon": ".claude-plugin/icon.png"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "claude-workflow-docs",
+  "private": true,
+  "description": "Site de documentação do plugin flow (VitePress). O plugin em si não usa Node.",
+  "scripts": {
+    "docs:gen": "python3 tools/build-docs.py",
+    "docs:dev": "npm run docs:gen && vitepress dev docs",
+    "docs:build": "npm run docs:gen && vitepress build docs",
+    "docs:preview": "vitepress preview docs"
+  },
+  "devDependencies": {
+    "mermaid": "^11.4.1",
+    "vitepress": "^1.6.4",
+    "vitepress-plugin-mermaid": "^2.0.17"
+  }
+}

@@ -1,0 +1,647 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow ao vivo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+/* Escritorio 3D do /flow:run: sala com setores em destaque, quadro + detalhe a direita, log do orquestrador embaixo. Visual unico noturno. */
+:root {
+  --ink: #0e1320; --panel: #161d2e; --line: #26304a; --fg: #e6e9f2; --muted: #8d97b3;
+  --clay: #e07a52; --pass: #4fd18b; --fail: #ff6470; --unv: #f2c14e; --run: #6fb2ff; --wait: #a98bff;
+  --f-display: "Pixelify Sans", "Courier New", monospace;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { background: var(--ink); color: var(--fg); margin: 0; }
+body { font-family: var(--f-body); font-size: 14px; line-height: 1.5; padding: 20px max(16px, env(safe-area-inset-left, 0px)) 40px; }
+.wrap { max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; justify-content: space-between; }
+.title { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+h1 { font-family: var(--f-display); font-weight: 700; font-size: 30px; margin: 0; letter-spacing: .02em; }
+h1 b { color: var(--clay); }
+.conn { font-family: var(--f-mono); font-size: 11px; letter-spacing: .08em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--muted); color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+.conn::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.conn.on { color: var(--pass); border-color: var(--pass); }
+.conn.on::before { animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+.repo { color: var(--muted); font-size: 13px; }
+button, a.btn { font: 500 13px var(--f-body); color: var(--fg); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; text-decoration: none; display: inline-block; text-align: center; }
+button:hover, a.btn:hover { border-color: var(--muted); }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible, a.btn:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; }
+@media (max-width: 980px) { .main { grid-template-columns: minmax(0, 1fr); } }
+.stage { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-width: 0; }
+#view { position: relative; width: 100%; aspect-ratio: 16 / 10; background: #0b1020; cursor: grab; touch-action: pan-y; }
+#view canvas { display: block; width: 100% !important; height: 100% !important; }
+#view .overlay { position: absolute; inset: auto 0 16px 0; text-align: center; color: var(--muted); pointer-events: none; }
+.stage .hint { padding: 8px 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+aside { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+h2 { font-family: var(--f-display); font-weight: 500; font-size: 15px; margin: 0 0 10px; letter-spacing: .03em; color: var(--muted); }
+.board { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.board .empty { color: var(--muted); padding: 6px; }
+.board li.it { display: grid; grid-template-columns: 44px 84px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+.board li.it:hover { border-color: var(--line); }
+.board li.sel { background: #1f2a44; border-color: #34446e; }
+.board .n { font-family: var(--f-mono); color: var(--clay); font-weight: 500; }
+.board .note { color: #c4cbe0; font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st { font-family: var(--f-mono); font-size: 10.5px; padding: 1px 7px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); justify-self: start; text-transform: uppercase; letter-spacing: .04em; }
+.st.implement { color: var(--clay); border-color: var(--clay); }
+.st.qa { color: var(--run); border-color: var(--run); }
+.st.fix { color: var(--unv); border-color: var(--unv); }
+.st.ready { color: var(--pass); border-color: var(--pass); }
+.st.blocked, .st.failed, .st.skipped { color: var(--fail); border-color: var(--fail); }
+.st.user { color: var(--wait); border-color: var(--wait); }
+.detail .head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.detail .num { font-family: var(--f-display); font-size: 24px; color: var(--clay); }
+.detail .empty { color: var(--muted); }
+.detail dl { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 10px; margin: 10px 0 0; font-size: 13px; }
+.detail dt { color: var(--muted); }
+.detail dd { margin: 0; min-width: 0; word-break: break-word; }
+.detail dd a { color: var(--run); }
+.qa-mini { margin-top: 10px; display: flex; gap: 3px; flex-wrap: wrap; }
+.qa-mini span { width: 10px; height: 10px; border-radius: 2px; background: var(--line); }
+.qa-mini .p { background: var(--pass); } .qa-mini .f { background: var(--fail); } .qa-mini .u { background: var(--unv); }
+.detail .open { margin-top: 12px; width: 100%; }
+.log { background: #0a0f1a; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.log pre { margin: 0; font-family: var(--f-mono); font-size: 12px; line-height: 1.6; height: 170px; overflow-y: auto; white-space: pre-wrap; word-break: break-word; color: #b9c2da; }
+.log .ok { color: var(--pass); } .log .bad { color: var(--fail); } .log .warn { color: var(--unv); } .log .cmd { color: var(--run); } .log .dim { color: #5d6886; } .log .user { color: var(--wait); }
+@media (prefers-reduced-motion: reduce) { .conn.on::before { animation: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="title">
+      <h1>Flow <b>ao vivo</b></h1>
+      <span class="conn" id="conn">conectando</span>
+    </div>
+  </header>
+  <div class="main">
+    <section class="stage" aria-label="Escritório do flow">
+      <div id="view"><div class="overlay" id="overlay">Nenhuma issue no flow ainda.</div></div>
+      <div class="hint"><span id="hint">—</span><span>arraste para girar · clique num agente</span></div>
+    </section>
+    <aside>
+      <div class="card"><h2>Quadro</h2><ul class="board" id="board"><li class="empty">Esperando o orquestrador…</li></ul></div>
+      <div class="card detail" id="detail" aria-live="polite"><span class="empty">Clique num agente ou numa linha do quadro.</span></div>
+    </aside>
+  </div>
+  <section class="log" aria-label="Log do orquestrador"><h2>Orquestrador</h2><pre id="log"></pre></section>
+</div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const view = $("view");
+  function log(line, cls) { const s = document.createElement("span"); if (cls) s.className = cls; s.textContent = line + "\n"; const el = $("log"); const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 30; el.appendChild(s); if (bottom) el.scrollTop = el.scrollHeight; }
+  if (!window.THREE) { view.innerHTML = '<div class="overlay">Não deu para carregar o motor 3D (three.js via CDN). Confira a internet e recarregue.</div>'; }
+  const T = window.THREE;
+
+  // ---------------------------------------------------------------- cena
+  const COL = { floor: 0x1b2440, wall: 0x222d4f, wallTop: 0x2c3963, desk: 0x3a4670, deskTop: 0x4a5884, metal: 0x2f3b5e, clay: 0xe07a52, clayD: 0xb85c3a, wait: 0xa98bff, blocked: 0xa2535b, eye: 0x1a1209, pass: 0x4fd18b, fail: 0xff6470, unv: 0xf2c14e, glow: 0x6fb2ff, paper: 0xd9dcc8 };
+  let renderer, scene, camera, gateBar, gateLight, readyStack, screens = {};
+  let camAngle = Math.PI / 4, camTarget = camAngle;
+  const SECTORS = {
+    spec: { cx: -8.3, cz: -5.6, w: 6.5, d: 4.4, color: 0x2b3658, name: "SPEC" },
+    gate: { cx: -8.3, cz: 3.4, w: 6.5, d: 5.6, color: 0x29324f, name: "PORTARIA" },
+    implement: { cx: -0.8, cz: -5.6, w: 8.2, d: 4.4, color: 0x3a2c2e, name: "IMPLEMENTAÇÃO" },
+    qa: { cx: 7.9, cz: -5.6, w: 7.8, d: 4.4, color: 0x22324f, name: "LABORATÓRIO QA" },
+    fix: { cx: 0.6, cz: 4.6, w: 6.4, d: 4.6, color: 0x3a3524, name: "OFICINA" },
+    ready: { cx: 6.4, cz: 5.3, w: 5, d: 4.6, color: 0x1d3a2e, name: "PRONTO" },
+    blocked: { cx: 10.4, cz: 5.3, w: 3, d: 4.6, color: 0x3a1d24, name: "BLOQUEADO" },
+    lobby: { cx: -3.8, cz: 4.3, w: 2.4, d: 6.2, color: 0x2a2540, name: "ESPERA" },
+  };
+  const SLOTS = {
+    spec: [[-9.6, -4.4, Math.PI], [-7, -4.4, Math.PI]],
+    gate: [[-8.3, 4.6, Math.PI], [-6.8, 4.6, Math.PI], [-9.8, 4.6, Math.PI], [-8.3, 5.9, Math.PI], [-6.8, 5.9, Math.PI], [-9.8, 5.9, Math.PI]],
+    implement: [[-3.8, -4.1, Math.PI], [-0.8, -4.1, Math.PI], [2.2, -4.1, Math.PI]],
+    qa: [[5.2, -4.1, Math.PI], [7.9, -4.1, Math.PI], [10.6, -4.1, Math.PI]],
+    fix: [[-0.8, 5.4, Math.PI], [2, 5.4, Math.PI]],
+    ready: [[5.2, 4.6, 0], [6.6, 4.6, 0], [8, 4.6, 0], [5.9, 6.2, 0], [7.3, 6.2, 0]],
+    blocked: [[10.4, 4.6, 0], [10.4, 6.2, 0]],
+  };
+  const DOOR = [-11.6, 6.2];
+  const occupied = {}; for (const k in SLOTS) occupied[k] = [];
+
+  function box(w, h, d, c, x, y, z, parent, shadow = true) {
+    const m = new T.Mesh(new T.BoxGeometry(w, h, d), typeof c === "number" ? new T.MeshLambertMaterial({ color: c }) : c);
+    m.position.set(x, y, z); m.castShadow = shadow; m.receiveShadow = true; (parent || scene).add(m); return m;
+  }
+  function textSprite(lines, opts = {}) {
+    const cvs = document.createElement("canvas"); cvs.width = opts.w || 256; cvs.height = opts.h || 64;
+    const tex = new T.CanvasTexture(cvs); tex.minFilter = T.LinearFilter;
+    const sp = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    sp.renderOrder = 10; sp.scale.set(opts.sx || 4, (opts.sx || 4) * cvs.height / cvs.width, 1);
+    sp.userData.draw = ls => {
+      const g = cvs.getContext("2d"); g.clearRect(0, 0, cvs.width, cvs.height); g.textAlign = "center"; g.textBaseline = "middle";
+      ls.forEach(l => { g.font = l.font; g.fillStyle = l.color; g.fillText(l.text, cvs.width / 2, l.y ?? cvs.height / 2); });
+      tex.needsUpdate = true;
+    };
+    sp.userData.draw(lines); return sp;
+  }
+  const screenMat = () => new T.MeshLambertMaterial({ color: 0x0a1220, emissive: 0x000000 });
+
+  function buildRoom() {
+    renderer = new T.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+    view.appendChild(renderer.domElement);
+    scene = new T.Scene(); scene.background = new T.Color(0x0b1020);
+    camera = new T.OrthographicCamera(-10, 10, 6, -6, 0.1, 200);
+    scene.add(new T.HemisphereLight(0xbfd0ff, 0x1a1f33, 0.75));
+    const sun = new T.DirectionalLight(0xfff1e0, 0.75); sun.position.set(12, 22, 10); sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024); Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16 }); scene.add(sun);
+
+    box(24, 0.4, 16, COL.floor, 0, -0.2, 0).castShadow = false;
+    for (let i = -11; i <= 11; i += 2) box(0.04, 0.02, 16, 0x222d4f, i, 0.01, 0, scene, false);
+    box(24, 3, 0.4, COL.wall, 0, 1.5, -8.2); box(24, 0.15, 0.5, COL.wallTop, 0, 3.05, -8.2);
+    box(0.4, 3, 16.8, COL.wall, -12.2, 1.5, 0); box(0.5, 0.15, 16.8, COL.wallTop, -12.2, 3.05, 0);
+    box(0.5, 2.4, 2, 0x5a4630, -12.15, 1.2, 6.2); box(0.55, 0.12, 0.12, COL.unv, -11.9, 1.2, 5.6);
+    for (const s of Object.values(SECTORS)) {
+      box(s.w, 0.03, s.d, s.color, s.cx, 0.015, s.cz, scene, false).castShadow = false;
+      const lab = textSprite([{ text: s.name, font: "700 30px 'Pixelify Sans', monospace", color: "#c4cbe0" }], { w: 320, h: 56, sx: 3.6 });
+      lab.position.set(s.cx, 3.6, s.cz); scene.add(lab);
+    }
+    // spec
+    box(5, 1.8, 0.1, COL.paper, -8.3, 1.6, -7.95);
+    for (let i = 0; i < 4; i++) box(1.2 + (i % 2) * 1.4, 0.08, 0.02, 0x6a7090, -9.6 + i * 0.6, 2.1 - i * 0.3, -7.88, scene, false);
+    screens.spec = SLOTS.spec.map(([x]) => { box(1.8, 0.8, 1, COL.desk, x, 0.4, -5.6); box(1.9, 0.06, 1.1, COL.deskTop, x, 0.83, -5.6); return box(0.7, 0.04, 0.5, new T.MeshLambertMaterial({ color: COL.paper, emissive: 0 }), x, 0.88, -5.5); });
+    // portaria
+    box(0.3, 1.2, 0.3, COL.metal, -9.6, 0.6, 3.1); box(0.3, 1.2, 0.3, COL.metal, -7, 0.6, 3.1);
+    gateBar = new T.Group(); gateBar.position.set(-9.45, 1, 3.1); scene.add(gateBar);
+    box(2.3, 0.12, 0.12, COL.unv, 1.15, 0, 0, gateBar);
+    gateLight = box(0.25, 0.25, 0.25, COL.pass, -7, 1.35, 3.1);
+    // implementacao
+    screens.implement = SLOTS.implement.map(([x]) => {
+      box(2.4, 0.8, 1.2, COL.desk, x, 0.4, -5.7); box(2.5, 0.06, 1.3, COL.deskTop, x, 0.83, -5.7);
+      box(0.12, 0.5, 0.12, COL.metal, x, 1.1, -6); box(1.4, 0.85, 0.08, COL.metal, x, 1.7, -6); box(0.9, 0.05, 0.35, COL.metal, x, 0.88, -5.3);
+      return box(1.28, 0.72, 0.02, screenMat(), x, 1.7, -5.95, scene, false);
+    });
+    // laboratorio QA
+    screens.qa = SLOTS.qa.map(([x]) => {
+      box(2.2, 0.9, 1.2, 0x3e4c76, x, 0.45, -5.7); box(2.3, 0.06, 1.3, 0x5a6a9a, x, 0.93, -5.7);
+      const mic = new T.Mesh(new T.CylinderGeometry(0.12, 0.18, 0.9, 10), new T.MeshLambertMaterial({ color: COL.metal })); mic.position.set(x - 0.5, 1.4, -5.8); mic.rotation.x = 0.35; mic.castShadow = true; scene.add(mic);
+      box(0.5, 0.1, 0.5, COL.metal, x - 0.5, 1, -5.8); box(0.9, 0.65, 0.08, COL.metal, x + 0.45, 1.4, -6.1);
+      return box(0.8, 0.55, 0.02, screenMat(), x + 0.45, 1.4, -6.05, scene, false);
+    });
+    // oficina
+    screens.fix = SLOTS.fix.map(([x]) => {
+      box(2.4, 0.85, 1, 0x5a4630, x, 0.42, 3.9); box(2.5, 0.08, 1.1, 0x7a5a3a, x, 0.88, 3.9);
+      box(0.6, 0.3, 0.35, COL.fail, x - 0.6, 1.07, 3.8); box(0.08, 0.5, 0.08, 0x9aa3bf, x + 0.5, 1.15, 3.8);
+      return box(0.3, 0.3, 0.3, new T.MeshLambertMaterial({ color: 0x2a2a2a, emissive: 0 }), x + 0.8, 1.07, 3.8, scene, false);
+    });
+    // sala de espera: banquinhos
+    for (let r = 0; r < 6; r++) for (const x of [-4.35, -3.25]) box(0.62, 0.3, 0.5, 0x4a3f66, x, 0.15, 1.9 + r * 0.95);
+    readyStack = new T.Group(); readyStack.position.set(8.4, 0, 3.6); scene.add(readyStack);
+    box(0.12, 1.6, 0.12, COL.metal, 11.4, 0.8, 3.5); box(1.1, 0.8, 0.08, COL.fail, 11.4, 1.8, 3.5);
+    box(0.6, 0.5, 0.6, 0x5a4630, -11.3, 0.25, -7.3); box(0.7, 1, 0.7, 0x2f7a52, -11.3, 1, -7.3);
+    new ResizeObserver(resize).observe(view); resize();
+  }
+  function resize() {
+    if (!renderer) return;
+    const w = view.clientWidth, h = view.clientHeight, a = w / h, fh = a < 1.2 ? 22 : 17;
+    camera.left = -fh * a / 2; camera.right = fh * a / 2; camera.top = fh / 2; camera.bottom = -fh / 2; camera.updateProjectionMatrix();
+    renderer.setSize(w, h, false);
+  }
+  function placeCamera() { const R = 40; camera.position.set(Math.cos(camAngle) * R, 30, Math.sin(camAngle) * R); camera.lookAt(0.5, 0, 0.5); }
+
+  // ---------------------------------------------------------------- agentes
+  const items = new Map();
+  const SECTOR_OF = { queued: "gate", spec: "spec", implement: "implement", qa: "qa", fix: "fix", ready: "ready", blocked: "blocked", skipped: "blocked", failed: "blocked" };
+  const badgeColor = n => new T.Color().setHSL(((n * 67) % 360) / 360, 0.75, 0.6).getHex();
+  function makeAgent(n, scale = 1) {
+    const g = new T.Group();
+    const bodyMat = new T.MeshLambertMaterial({ color: COL.clay }), darkMat = new T.MeshLambertMaterial({ color: COL.clayD });
+    const body = box(1.15, 0.75, 0.85, bodyMat, 0, 0.82, 0, g);
+    box(0.14, 0.24, 0.04, COL.eye, -0.26, 0.9, 0.44, g, false); box(0.14, 0.24, 0.04, COL.eye, 0.26, 0.9, 0.44, g, false);
+    const arms = [box(0.18, 0.32, 0.2, bodyMat, -0.67, 0.78, 0.05, g), box(0.18, 0.32, 0.2, bodyMat, 0.67, 0.78, 0.05, g)];
+    const legs = [-0.4, -0.14, 0.14, 0.4].map(x => box(0.15, 0.45, 0.15, darkMat, x, 0.22, 0, g));
+    const ring = new T.Mesh(new T.RingGeometry(0.85, 1, 28), new T.MeshBasicMaterial({ color: 0xe6e9f2, side: T.DoubleSide }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; ring.visible = false; g.add(ring);
+    const badge = box(0.4, 0.16, 0.04, badgeColor(n), 0, 0.62, 0.44, g, false);
+    const tag = textSprite([], { w: 256, h: 112, sx: scale < 1 ? 1.5 / scale : 2.3 }); tag.position.y = 2.2; g.add(tag);
+    [body, badge, ...arms, ...legs].forEach(m => m.userData.n = n);
+    g.scale.setScalar(scale);
+    scene.add(g);
+    return { g, body, bodyMat, darkMat, arms, legs, ring, tag, tagStr: "" };
+  }
+  function freeSlot(it) { if (it.sector) { const arr = occupied[it.sector]; const i = arr.indexOf(it.n); if (i >= 0) arr[i] = null; } }
+  function setSector(it, sector, instant) {
+    if (it.sector === sector) return;
+    freeSlot(it);
+    const arr = occupied[sector], slots = SLOTS[sector];
+    let idx = arr.findIndex((v, i) => i < slots.length && v == null);
+    if (idx === -1) idx = arr.length < slots.length ? arr.length : arr.length;
+    arr[idx] = it.n; it.sector = sector;
+    const base = slots[idx % slots.length], extra = Math.floor(idx / slots.length) * 0.5;
+    const [x, z, face] = [base[0] + extra, base[1] + extra, base[2]];
+    it.face = face; it.home = [x, z]; it.crewOn = false;
+    if (!it.a) return;
+    if (instant) { it.a.g.position.set(x, 0, z); it.a.g.rotation.y = face; it.path = []; return; }
+    const p = it.a.g.position, lane = 0.6;
+    it.path = (p.z > lane) === (z > lane) ? [[x, z]] : [[p.x, lane], [x, lane], [x, z]];
+  }
+  function ensure(n, instant) {
+    let it = items.get(n);
+    if (!it) {
+      it = { n, stage: "queued", round: 0, note: "", pr: "", verdict: "", title: "", progress: null, qa: null, live: "", waitOn: [], user: false, path: [], face: Math.PI, sector: null, jump: 0, shake: 0, leaving: false, slices: {}, qaparts: {}, crew: new Map() };
+      items.set(n, it);
+      if (scene) { it.a = makeAgent(n); if (!instant) it.a.g.position.set(DOOR[0], 0, DOOR[1]); }
+    }
+    return it;
+  }
+  function dropCrew(it) { for (const [k, m] of it.crew) { lobbyFree(it.n + ":" + k); if (m.a) scene.remove(m.a.g); if (m.desk) scene.remove(m.desk.g); } it.crew.clear(); }
+  function removeItem(it) { freeSlot(it); if (it.a) scene.remove(it.a.g); dropCrew(it); items.delete(it.n); }
+
+  // ---------------------------------------------------------------- equipe (um boneco por agente das partes)
+  const CREW_OFF = { 1: [0], 2: [-0.6, 0.6], 3: [-1.05, 0, 1.05], 4: [-1.4, -0.47, 0.47, 1.4] };
+  const CREW_ROW = 2.1; // fileira de mesinhas na frente das mesas grandes
+  function makeMiniDesk(kind, x, z) {
+    const g = new T.Group(); g.position.set(x, 0, z);
+    box(0.82, 0.5, 0.5, kind === "qa" ? 0x3e4c76 : COL.desk, 0, 0.25, 0, g);
+    box(0.88, 0.04, 0.56, kind === "qa" ? 0x5a6a9a : COL.deskTop, 0, 0.52, 0, g);
+    box(0.06, 0.22, 0.06, COL.metal, 0, 0.65, -0.12, g);
+    box(0.6, 0.38, 0.05, COL.metal, 0, 0.9, -0.14, g);
+    const screen = box(0.52, 0.31, 0.02, screenMat(), 0, 0.9, -0.11, g, false);
+    box(0.4, 0.03, 0.16, COL.metal, 0, 0.55, 0.1, g, false);
+    scene.add(g); return { g, screen };
+  }
+  function route(p, x, z) { const lane = 0.6; return (p.z > lane) === (z > lane) ? [[x, z]] : [[p.x, lane], [x, lane], [x, z]]; }
+  // sala de espera: quem ainda vai entrar (parte planejada, o QA antes do PR) e quem está vivo esperando a vez
+  const LOBBY = [];
+  for (let r = 0; r < 6; r++) for (const x of [-4.35, -3.25]) LOBBY.push([x, 1.9 + r * 0.95]);
+  const lobbyOcc = new Array(LOBBY.length).fill(null);
+  function lobbyTake(id) { let i = lobbyOcc.indexOf(id); if (i < 0) { i = lobbyOcc.indexOf(null); if (i < 0) i = LOBBY.length - 1; else lobbyOcc[i] = id; } return LOBBY[i]; }
+  function lobbyFree(id) { const i = lobbyOcc.indexOf(id); if (i >= 0) lobbyOcc[i] = null; }
+  function crewWanted(it) {
+    const out = [];
+    // modo vivo: o agente trabalha onde o setor dele fica, descansa no lobby e espera vaga pesada marcado como esperando
+    const L = !!it.liveMode, busy0 = it.busy || [], wt = it.waiting || [];
+    const eff = (key, st) => wt.includes(key) ? "waiting" : !L ? st : busy0.includes(key) ? "running" : (st === "planned" || st === "running") ? st : "resting";
+    Object.values(it.slices).filter(s => L || it.stage === "implement" || s.state === "running").forEach(s => out.push({ key: "impl:" + s.id, id: s.id, kind: "impl", state: eff("impl:" + s.id, s.state), brief: s.brief || "", role: s.role, sector: "implement" }));
+    const qaLive = Object.values(it.qaparts).some(q => q.state === "running");
+    if (L || it.stage === "qa" || qaLive) Object.values(it.qaparts).forEach(q => out.push({ key: "qa:" + q.id, id: q.id, kind: "qa", state: eff("qa:" + q.id, q.state), brief: q.brief || (q.scope === "int" ? "checks globais" : ""), role: q.scope, sector: "qa" }));
+    // agentes que ainda não começaram ou estão vivos esperando a vez
+    const busy = it.busy || [];
+    busy.map(raw => { const [b, mo] = raw.split("@"); return { b, mo, raw }; }).filter(({ b }) => !out.some(o => o.key === b || o.key === "impl:" + b || o.key === "qa:" + b)).forEach(({ b, mo, raw }) => { const kind = b.startsWith("qa") ? "qa" : "impl"; out.push({ key: raw, model: mo, rkey: b.split(":")[0], id: b.replace(/^(impl|qa):/, "") || kind, kind, state: "running", brief: !/^(impl|qa)/.test(b) ? b : kind === "impl" ? "corrigindo" : "testando", role: "part", sector: kind === "impl" ? (it.stage === "implement" ? "implement" : "fix") : "qa" }); });
+    const ghost = (key, id, kind, wait) => out.push({ key, id, kind, state: "waiting", ghost: true, wait });
+    if (["queued", "spec", "implement"].includes(it.stage)) ghost("next:qa", "QA", "qa", "entra depois do PR");
+    if (it.stage === "fix" && !qaLive) ghost("next:qa", "QA", "qa", "espera a correção");
+    if (it.stage === "qa" && !busy.some(b => b.startsWith("impl"))) ghost("next:impl", "impl", "impl", "espera o QA");
+    if (it.stage === "queued" && !Object.keys(it.slices).length) ghost("next:impl", "impl", "impl", "entra quando liberar");
+    return out;
+  }
+  function syncCrew(it, instant) {
+    if (!it.a || !it.home || it.leaving) return;
+    const want = crewWanted(it), keys = new Set(want.map(w => w.key));
+    for (const [k, m] of it.crew) if (!keys.has(k)) { lobbyFree(it.n + ":" + k); scene.remove(m.a.g); if (m.desk) scene.remove(m.desk.g); it.crew.delete(k); }
+    const foreign = w => w.sector && w.sector !== it.sector && SLOTS[w.sector];
+    const desks = want.filter(w => !w.ghost && !foreign(w)), offs = CREW_OFF[Math.min(4, desks.length)] || [];
+    const away = want.filter(w => !w.ghost && foreign(w));
+    want.forEach(w => {
+      let m = it.crew.get(w.key);
+      const fresh = !m;
+      if (fresh) { m = { key: w.key, path: [], talk: null, a: makeAgent(it.n, 0.62) }; it.crew.set(w.key, m); }
+      Object.assign(m, w);
+      const lid = it.n + ":" + w.key, waiting = w.ghost || ["planned", "resting", "waiting"].includes(w.state);
+      let tx, tz;
+      if (!w.ghost && foreign(w)) {
+        const grp = away.filter(x => x.sector === w.sector), j = grp.indexOf(w), slot = SLOTS[w.sector][0];
+        const o = (CREW_OFF[Math.min(4, grp.length)] || [])[j] ?? ((j % 4) - 1.5) * 0.93;
+        const dx = slot[0] + 0.9 + o, dz = slot[1] + 0.6 + (j >= 4 ? 1.1 : 0);
+        if (!m.desk) m.desk = makeMiniDesk(w.kind, dx, dz - 0.62); else m.desk.g.position.set(dx, 0, dz - 0.62);
+        m.a.tag.position.y = 2.3 + (j % 2) * 1.1;
+        [tx, tz] = waiting ? lobbyTake(lid) : (lobbyFree(lid), [dx, dz]);
+      } else if (!w.ghost) {
+        const i = desks.indexOf(w);
+        const off = offs[i] ?? ((i % 4) - 1.5) * 0.93, row = CREW_ROW + (i >= 4 ? 1.3 : 0);
+        const dx = it.home[0] + off, dz = it.home[1] + row;
+        if (!m.desk) m.desk = makeMiniDesk(w.kind, dx, dz - 0.62); else m.desk.g.position.set(dx, 0, dz - 0.62);
+        m.a.tag.position.y = 2.3 + (i % 2) * 1.1;
+        [tx, tz] = waiting ? lobbyTake(lid) : (lobbyFree(lid), [dx, dz]);
+      } else { [tx, tz] = lobbyTake(lid); }
+      if (waiting) m.a.tag.position.y = 1.2;
+      m.inLobby = waiting; m.face = waiting ? 0 : (foreign(w) ? SLOTS[w.sector][0][2] : it.face);
+      const pos = m.a.g.position;
+      if (fresh) {
+        if (instant) { pos.set(tx, 0, tz); m.a.g.rotation.y = m.face; }
+        else { pos.set(DOOR[0], 0, DOOR[1]); m.path = route(pos, tx, tz); }   // entra pela porta
+      } else if (Math.hypot(pos.x - tx, pos.z - tz) > 0.05) m.path = route(pos, tx, tz);
+    });
+  }
+  const CREW_TXT = {
+    impl: { planned: "na fila", running: "programando", done: "pronta ✓", failed: "falhou" },
+    qa: { planned: "na fila", running: "testando", done: "terminou ✓", blocked: "bloqueou", resting: "descansa ✓", waiting: "espera vaga pesada" },
+  };
+  CREW_TXT.impl.resting = "descansa ✓"; CREW_TXT.impl.waiting = "espera vaga pesada"; CREW_TXT.impl.blocked = "bloqueou";
+  let MODELS = {};  // papel -> modelo, vem do flowctl (frontmatter das definicoes); nada fixo aqui
+  const mdl = (role, own) => { const m = own || MODELS[String(role || "").split(/[:@]/)[0]]; return m ? " · " + m : ""; };
+  const partOk = x => ["pass", "blocked"].includes(x.pair) || x.state === "failed";
+  // o boneco grande: coordena enquanto as partes trabalham; vira o integrador (ou o QA que junta) quando todas terminam
+  function leadRole(it) {
+    const sl = Object.values(it.slices), qp = Object.values(it.qaparts);
+    if (it.stage === "implement" && sl.length) {
+      const done = sl.filter(x => it.liveMode ? partOk(x) : ["done", "failed"].includes(x.state)).length;
+      return done === sl.length ? { role: "integrador", txt: `juntando ${sl.length} partes`, busy: true } : { role: "coordenação", txt: `espera as partes · ${done}/${sl.length}`, busy: false };
+    }
+    if (it.liveMode && it.stage === "implement" && !sl.length) return null;
+    if (it.stage === "qa" && qp.length) {
+      const done = qp.filter(x => ["done", "blocked"].includes(x.state)).length;
+      return done === qp.length ? { role: "QA", txt: "juntando o relatório", busy: true } : { role: "coordenação", txt: `espera o QA · ${done}/${qp.length}`, busy: false };
+    }
+    return null;
+  }
+  function crewTag(it, m) {
+    if (m.talk && m.talk.until > Date.now()) return [m.talk.label, "#e6c8ff"];
+    if (m.ghost) return [m.path.length ? "chegando…" : m.wait, "#8d97b3"];
+    if (m.path.length) return ["chegando…", "#8d97b3"];
+    let txt = CREW_TXT[m.kind][m.state] || m.state;
+    if (m.kind === "impl" && m.state === "planned" && it.slices.p0 && it.slices.p0.state !== "done" && m.id !== "p0") txt = "aguarda contrato";
+    if (m.state === "running" && m.brief) txt = m.brief.slice(0, 22);
+    txt += mdl(m.rkey || m.kind, m.model);
+    const col = ["failed", "blocked"].includes(m.state) ? "#ff6470" : ["done", "resting"].includes(m.state) ? "#4fd18b" : m.state === "waiting" ? "#e6c06a" : m.state === "planned" ? "#8d97b3" : m.kind === "qa" ? "#9cc8ff" : "#f0a183";
+    return [txt, col];
+  }
+  function addReadyBox() {
+    if (!readyStack) return;
+    const i = readyStack.children.length;
+    const b = box(0.8, 0.6, 0.8, i % 2 ? 0xc79a5b : 0xb3874a, (i % 2) * 0.9, 0.3, 0, readyStack); b.userData.drop = 3;
+  }
+
+  // ---------------------------------------------------------------- eventos
+  const STAGE_TXT = { queued: "fila", spec: "spec", implement: "implementação", qa: "QA", fix: "correção", ready: "pronto para merge", blocked: "bloqueado", skipped: "pulado", failed: "falhou", done: "mergeado" };
+  function applyStage(it, d, instant) {
+    const prev = it.stage;
+    Object.assign(it, { stage: d.stage, round: d.round ?? it.round, note: d.note ?? it.note, pr: d.pr ?? it.pr, verdict: d.verdict ?? it.verdict });
+    if (d.title) it.title = d.title;
+    if (d.progress) it.progress = d.progress;
+    if (d.qa) it.qa = d.qa;
+    if (d.parts !== undefined) it.parts = d.parts;
+    if (Array.isArray(d.busy)) it.busy = d.busy;
+    if (Array.isArray(d.waiting)) it.waiting = d.waiting;
+    if (d.live !== undefined) it.liveMode = !!d.live;
+    if (Array.isArray(d.slices)) it.slices = Object.fromEntries(d.slices.map(x => [x.id, x]));
+    if (Array.isArray(d.qaparts)) it.qaparts = Object.fromEntries(d.qaparts.map(x => [x.id, x]));
+    if (it.stage === "done") { dropCrew(it); it.leaving = true; freeSlot(it); it.sector = null; if (it.a) { const p = it.a.g.position; it.path = (p.z > 0.6) ? [[DOOR[0], DOOR[1]]] : [[p.x, 0.6], [DOOR[0], 0.6], [DOOR[0], DOOR[1]]]; } else removeItem(it); return; }
+    if (prev !== it.stage) { it.waitOn = []; if (it.stage !== "queued") it.user = false; }
+    setSector(it, SECTOR_OF[it.stage] || "gate", instant);
+    if (!instant && prev !== it.stage) {
+      if (it.stage === "ready") { it.jump = 1; addReadyBox(); }
+      if (["blocked", "failed", "skipped"].includes(it.stage)) it.shake = 1;
+    }
+    syncCrew(it, instant);
+  }
+  function onEvent(ev) {
+    switch (ev.type) {
+      case "models": MODELS = ev.models || MODELS; break;
+      case "snapshot": {
+        if (ev.models) MODELS = ev.models;
+        const seen = new Set();
+        for (const d of ev.items || []) { seen.add(d.issue); const it = ensure(d.issue, true); applyStage(it, d, true); }
+        for (const it of [...items.values()]) if (!seen.has(it.n)) removeItem(it);
+        if (readyStack) while (readyStack.children.length) readyStack.remove(readyStack.children[0]);
+        for (const it of items.values()) if (it.stage === "ready") addReadyBox();
+        log(`── estado atual: ${items.size} issue(s) no flow`, "dim");
+        break;
+      }
+      case "stage": {
+        const it = ensure(ev.issue, false), prev = it.stage, prevRound = it.round;
+        applyStage(it, ev, false);
+        if (prev !== ev.stage || prevRound !== it.round)
+          log(`#${ev.issue} → ${STAGE_TXT[ev.stage] || ev.stage}${it.round && ["qa", "fix"].includes(ev.stage) ? " (rodada " + it.round + ")" : ""}${ev.note ? " · " + ev.note : ""}${ev.pr && ev.stage === "qa" && prev !== "qa" ? " · " + ev.pr : ""}`, { ready: "ok", done: "ok", blocked: "bad", failed: "bad", skipped: "warn", fix: "warn" }[ev.stage] || "");
+        break;
+      }
+      case "wait": {
+        const it = ensure(ev.issue, false); it.waitOn = ev.on || [];
+        log(`#${ev.issue} espera ${it.waitOn.map(x => "#" + x).join(", ")} · arquivos em comum${ev.files && ev.files.length ? ": " + ev.files.slice(0, 3).join(", ") : ""}`, "dim");
+        break;
+      }
+      case "gate": {
+        const it = ensure(ev.issue, false);
+        if (ev.result === "PASS") { it.user = false; log(`#${ev.issue} gate: PASS${ev.warnings ? " · " + ev.warnings + " aviso(s)" : ""}`, "ok"); }
+        else { it.user = !!ev.decisions; log(`#${ev.issue} gate: FAIL · ${(ev.problems || []).join(" | ")}`, ev.decisions ? "user" : "bad"); if (ev.decisions) log(`#${ev.issue} PRECISA DE VOCÊ: decisões em aberto`, "user"); }
+        break;
+      }
+      case "progress": { const it = ensure(ev.issue, false); it.progress = { commits: ev.commits, files: ev.files }; break; }
+      case "qa": {
+        const it = ensure(ev.issue, false), before = it.qa?.verdict || "";
+        it.qa = ev; it.live = ev.live || it.live;
+        if (ev.verdict && ev.verdict !== before) { if (/PASS/.test(ev.verdict)) it.jump = 1; else it.shake = 1; log(`#${ev.issue} QA: ${ev.verdict} · ${ev.pass} PASS · ${ev.fail} FAIL · ${ev.unverified} UNVERIFIED`, /PASS/.test(ev.verdict) ? "ok" : "bad"); }
+        break;
+      }
+      case "meta": { const it = ensure(ev.issue, false); it.title = ev.title || it.title; break; }
+      case "qapart": {
+        const it = ensure(ev.issue, false);
+        it.qaParts = { done: ev.done, total: ev.total };
+        it.qaparts[ev.part] = { id: ev.part, scope: ev.scope, state: ev.state, brief: ev.brief || (it.qaparts[ev.part] || {}).brief || "" };
+        syncCrew(it, false);
+        const txt = { planned: "planejada", running: "começou", done: "terminou", blocked: "bloqueou" }[ev.state] || ev.state;
+        log(`#${ev.issue} QA parte ${ev.part} ${txt} · ${ev.done}/${ev.total}`, ev.state === "blocked" ? "bad" : ev.state === "done" ? "ok" : "dim");
+        break;
+      }
+      case "talk": {
+        const it = ensure(ev.issue, false);
+        const who = r => String(r || "").replace(/^impl/, "impl").replace(/^qa/, "QA");
+        const verb = { ask: "pergunta", answer: "responde", reply: "responde o relatório", fail: "reprova", fixed: "corrigiu", pass: "aprova" }[ev.kind] || ev.kind;
+        const bubble = { label: `💬 → ${who(ev.to)}`, until: Date.now() + 7000 };
+        const m = it.crew.get(String(ev.from));
+        if (m) { m.talk = bubble; } else { it.talk = bubble; it.jump = Math.max(it.jump, 0.4); }
+        log(`#${ev.issue} ${who(ev.from)} ${verb} ${who(ev.to)}: ${(ev.text || "").slice(0, 160)}`, "user");
+        break;
+      }
+      case "qaenv": {
+        const txt = { starting: "subindo o ambiente de QA", up: "ambiente de QA no ar", failed: "ambiente de QA não subiu", down: "ambiente de QA derrubado" }[ev.state] || ev.state;
+        log(`#${ev.issue} ${txt}${ev.sha ? " @ " + ev.sha : ""}`, ev.state === "failed" ? "bad" : ev.state === "up" ? "ok" : "dim");
+        break;
+      }
+      case "slice": {
+        const it = ensure(ev.issue, false);
+        if (ev.state === "cleared") { it.parts = null; it.slices = {}; syncCrew(it, false); log(`#${ev.issue} sem corte: um implementador`, "dim"); break; }
+        it.parts = { done: ev.done, total: ev.total };
+        it.slices[ev.slice] = { id: ev.slice, role: ev.role, state: ev.state, pair: ev.pair || "", brief: ev.brief || (it.slices[ev.slice] || {}).brief || "" };
+        syncCrew(it, false);
+        const role = ev.role === "contract" ? "contrato" : "parte";
+        const txt = { planned: "planejada", running: "começou", done: "pronta", failed: "falhou" }[ev.state] || ev.state;
+        log(`#${ev.issue} ${role} ${ev.slice} ${txt} · ${ev.done}/${ev.total}`, ev.state === "failed" ? "bad" : ev.state === "done" ? "ok" : "dim");
+        break;
+      }
+    }
+    renderBoard(); renderDetail();
+  }
+
+  // ---------------------------------------------------------------- painel
+  let sel = null;
+  function key(it) { return it.user ? "user" : it.stage; }
+  const LABEL = { queued: "fila", spec: "spec", implement: "implement", qa: "qa", fix: "fix", ready: "ready", blocked: "blocked", skipped: "skipped", failed: "failed", user: "você", done: "done" };
+  function noteOf(it) {
+    if (it.user) return "decisões em aberto: responda no terminal";
+    if (it.waitOn.length && it.stage === "queued") return "esperando " + it.waitOn.map(x => "#" + x).join(", ") + " (arquivos em comum)";
+    return it.note || it.title || "";
+  }
+  function renderBoard() {
+    const ul = $("board"), list = [...items.values()].filter(i => !i.leaving).sort((a, b) => (b.user - a.user) || (a.n - b.n));
+    $("overlay").hidden = list.length > 0;
+    if (!list.length) { ul.innerHTML = '<li class="empty">Nenhuma issue no flow.</li>'; }
+    else {
+      ul.innerHTML = "";
+      for (const it of list) {
+        const li = document.createElement("li"); li.className = "it" + (sel === it.n ? " sel" : ""); li.tabIndex = 0;
+        const k = key(it);
+        li.innerHTML = `<span class="n">#${it.n}</span><span class="st ${k}">${LABEL[k] || k}${it.round && ["qa", "fix"].includes(it.stage) ? " r" + it.round : ""}</span><span class="note"></span>`;
+        const nt = li.querySelector(".note"); nt.textContent = noteOf(it); nt.title = it.title || nt.textContent;
+        const pick = () => { sel = it.n; renderBoard(); renderDetail(); };
+        li.addEventListener("click", pick); li.addEventListener("keydown", e => { if (e.key === "Enter") pick(); });
+        ul.appendChild(li);
+      }
+    }
+    const working = list.filter(i => ["implement", "qa", "fix", "spec"].includes(i.stage)).length;
+    const ready = list.filter(i => i.stage === "ready").length, blocked = list.filter(i => ["blocked", "failed", "skipped"].includes(i.stage)).length;
+    $("hint").textContent = `${working} trabalhando · ${ready} pronto(s) · ${blocked} bloqueado(s)`;
+  }
+  function renderDetail() {
+    const d = $("detail"), it = items.get(sel);
+    if (!it) { d.innerHTML = '<span class="empty">Clique num agente ou numa linha do quadro.</span>'; return; }
+    const k = key(it), q = it.qa, p = it.progress;
+    const cells = q && q.total ? Array.from({ length: q.total }, (_, i) => i < q.pass ? "p" : i < q.pass + q.fail ? "f" : i < q.pass + q.fail + q.unverified ? "u" : "") : [];
+    d.innerHTML = `<div class="head"><span class="num">#${it.n}</span><span class="st ${k}">${LABEL[k] || k}</span></div><div class="ttl"></div>
+      <dl><dt>situação</dt><dd class="nt"></dd><dt>PR</dt><dd class="pr">—</dd><dt>rodada QA</dt><dd>${it.round || "—"}</dd>
+      <dt>worktree</dt><dd>${p ? `${p.commits} commits · ${p.files} arquivos` : "—"}</dd>
+      <dt>partes</dt><dd>${it.parts && it.parts.total ? `${it.parts.done} de ${it.parts.total} prontas` : "um implementador"}</dd>
+      <dt>equipe</dt><dd class="crew">—</dd>
+      <dt>QA</dt><dd>${q ? `${q.pass} PASS · ${q.fail} FAIL · ${q.unverified} UNV${q.running ? " · testando " + q.running : ""}` : "—"}</dd></dl>
+      <div class="qa-mini">${cells.map(s => `<span class="${s}"></span>`).join("")}</div>
+`;
+    const crewTxt = [...Object.values(it.slices).map(x => `${x.id} ${CREW_TXT.impl[x.state] || x.state}`), ...Object.values(it.qaparts).map(x => `${x.id} ${CREW_TXT.qa[x.state] || x.state}`)].join(" · ");
+    const waitTxt = [...it.crew.values()].filter(m => m.inLobby).map(m => `${m.id} ${m.ghost ? m.wait : "aguarda a vez"}`).join(" · ");
+    d.querySelector(".crew").textContent = [crewTxt, waitTxt && "na espera: " + waitTxt].filter(Boolean).join(" · ") || "—";
+    d.querySelector(".ttl").textContent = it.title; d.querySelector(".nt").textContent = noteOf(it) || "—";
+    if (/^https:\/\/github\.com\//.test(it.pr)) { const a = document.createElement("a"); a.href = it.pr; a.target = "_blank"; a.rel = "noopener"; a.textContent = it.pr.replace(/^https:\/\/github\.com\//, ""); const dd = d.querySelector(".pr"); dd.textContent = ""; dd.appendChild(a); }
+  }
+
+  // ---------------------------------------------------------------- interacao e laco
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  function tagFor(it) {
+    const [t0, c0] = tagFor0(it);
+    return [t0 + (it.leaving || it.user || it.path.length ? "" : mdl(leadRole(it) && leadRole(it).role === "coordenação" ? "orchestrator" : { spec: "spec", implement: "impl", fix: "impl", qa: "qa" }[it.stage] || "orchestrator")), c0];
+  }
+  function tagFor0(it) {
+    if (it.leaving) return ["saindo (merge)", "#4fd18b"];
+    if (it.user) return ["? precisa de você", "#c9b6ff"];
+    if (it.waitOn.length && it.stage === "queued") return ["esperando " + it.waitOn.map(x => "#" + x).join(","), "#8d97b3"];
+    if (it.path.length) return ["andando…", "#8d97b3"];
+    if (it.talk && it.talk.until > Date.now()) return [it.talk.label, "#e6c8ff"];
+    const lr = leadRole(it);
+    if (lr) return [lr.txt, lr.busy ? "#f0a183" : "#8d97b3"];
+    const p = it.progress, q = it.qa;
+    return ({
+      queued: ["na fila", "#8d97b3"], spec: ["escrevendo a spec", "#c4cbe0"],
+      implement: [Object.keys(it.slices).length ? (Object.values(it.slices).every(x => ["done", "failed"].includes(x.state)) ? "integrando" : `coordena · ${Object.values(it.slices).filter(x => x.state === "done").length}/${Object.keys(it.slices).length} partes`) : p ? `programando · ${p.commits}c ${p.files}a` : "programando", "#f0a183"],
+      qa: [Object.keys(it.qaparts).length ? `coordena QA · ${Object.values(it.qaparts).filter(x => ["done", "blocked"].includes(x.state)).length}/${Object.keys(it.qaparts).length}` : q && q.total ? `testando · ${q.pass + q.fail + q.unverified}/${q.total}` : `testando · rodada ${it.round}`, "#9cc8ff"],
+      fix: [`corrigindo · rodada ${it.round}`, "#f2c14e"], ready: ["pronto p/ merge", "#4fd18b"],
+      blocked: ["bloqueado", "#ff6470"], failed: ["falhou", "#ff6470"], skipped: ["pulado", "#ff6470"],
+    })[it.stage] || [it.stage, "#c4cbe0"];
+  }
+  if (T) {
+    buildRoom();
+    let drag = null;
+    view.addEventListener("pointerdown", e => { drag = { x: e.clientX, a: camTarget, moved: false }; view.style.cursor = "grabbing"; });
+    window.addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - drag.x; if (Math.abs(dx) > 4) drag.moved = true; camTarget = Math.max(0.05, Math.min(Math.PI / 2 - 0.05, drag.a - dx * 0.006)); });
+    window.addEventListener("pointerup", e => {
+      view.style.cursor = "grab";
+      if (drag && !drag.moved && e.target === renderer.domElement) {
+        const r = renderer.domElement.getBoundingClientRect();
+        const m = new T.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+        const ray = new T.Raycaster(); ray.setFromCamera(m, camera);
+        const hit = ray.intersectObjects([...items.values()].flatMap(i => [i.a, ...[...i.crew.values()].map(m => m.a)]).filter(Boolean).map(a => a.g), true).find(h => h.object.userData.n);
+        if (hit) { sel = hit.object.userData.n; renderBoard(); renderDetail(); }
+      }
+      drag = null;
+    });
+    const clock = new T.Clock();
+    const frame = () => {
+      const dt = Math.min(0.05, clock.getDelta()), t = clock.elapsedTime;
+      camAngle += (camTarget - camAngle) * 0.12; placeCamera();
+      let nearGate = false;
+      for (const it of [...items.values()]) {
+        const a = it.a; if (!a) continue;
+        const p = a.g.position; let walking = false;
+        if (it.path.length) {
+          const [tx, tz] = it.path[0], dx = tx - p.x, dz = tz - p.z, dist = Math.hypot(dx, dz), v = 3.4 * dt;
+          if (dist <= v) { p.x = tx; p.z = tz; it.path.shift(); } else { p.x += dx / dist * v; p.z += dz / dist * v; a.g.rotation.y = Math.atan2(dx, dz); walking = true; }
+          if (!it.path.length && it.leaving) { removeItem(it); continue; }
+        } else { let r = it.face - a.g.rotation.y; r = Math.atan2(Math.sin(r), Math.cos(r)); a.g.rotation.y += r * Math.min(1, dt * 8); }
+        if (p.x > -10 && p.x < -6.5 && Math.abs(p.z - 3.1) < 1.2) nearGate = true;
+        const lr = leadRole(it);
+        const working = !walking && ["implement", "qa", "fix", "spec"].includes(it.stage) && !it.user && (!lr || lr.busy);
+        const ph = t * 10 + it.n;
+        a.legs.forEach((l, i) => { l.rotation.x = walking && !reduce ? Math.sin(ph + (i % 2) * Math.PI) * 0.6 : 0; });
+        a.arms[0].position.y = 0.78 + (working && !reduce ? Math.max(0, Math.sin(t * 14 + it.n)) * 0.14 : 0);
+        a.arms[1].position.y = 0.78 + (working && !reduce ? Math.max(0, Math.sin(t * 14 + it.n + Math.PI)) * 0.14 : 0);
+        if (it.jump > 0) it.jump = Math.max(0, it.jump - dt * 1.6);
+        if (it.shake > 0) it.shake = Math.max(0, it.shake - dt * 1.4);
+        a.g.position.y = (it.jump > 0 ? Math.sin((1 - it.jump) * Math.PI) * 1.2 : 0) + (working && !reduce ? Math.abs(Math.sin(t * 7 + it.n)) * 0.05 : 0);
+        a.body.position.x = it.shake > 0 && !reduce ? Math.sin(t * 60) * 0.08 : 0;
+        const bad = ["blocked", "failed", "skipped"].includes(it.stage);
+        a.bodyMat.color.setHex(it.user ? COL.wait : bad ? COL.blocked : COL.clay);
+        a.darkMat.color.setHex(it.user ? 0x7c62c9 : bad ? 0x7a3d44 : COL.clayD);
+        a.ring.visible = sel === it.n;
+        const [txt, col] = tagFor(it), k = txt + col;
+        const head = "#" + it.n + (lr ? " · " + lr.role : "");
+        if (k + head !== a.tagStr) { a.tagStr = k + head; a.tag.userData.draw([{ text: head, font: `700 ${lr ? 28 : 44}px 'Pixelify Sans', monospace`, color: "#ffe2d4", y: 34 }, { text: txt, font: "500 24px 'IBM Plex Sans', sans-serif", color: col, y: 84 }]); }
+        for (const m of it.crew.values()) {
+          const ca = m.a, cp = ca.g.position; let cw = false;
+          if (m.path.length) {
+            const [tx, tz] = m.path[0], dx = tx - cp.x, dz = tz - cp.z, dist = Math.hypot(dx, dz), v = 3.4 * dt;
+            if (dist <= v) { cp.x = tx; cp.z = tz; m.path.shift(); } else { cp.x += dx / dist * v; cp.z += dz / dist * v; ca.g.rotation.y = Math.atan2(dx, dz); cw = true; }
+          } else { let r = m.face - ca.g.rotation.y; r = Math.atan2(Math.sin(r), Math.cos(r)); ca.g.rotation.y += r * Math.min(1, dt * 8); }
+          const busy = !cw && m.state === "running", ph2 = t * 10 + it.n + m.key.length;
+          ca.legs.forEach((l, i) => { l.rotation.x = cw && !reduce ? Math.sin(ph2 + (i % 2) * Math.PI) * 0.6 : 0; });
+          ca.arms[0].position.y = 0.78 + (busy && !reduce ? Math.max(0, Math.sin(t * 14 + ph2)) * 0.14 : 0);
+          ca.arms[1].position.y = 0.78 + (busy && !reduce ? Math.max(0, Math.sin(t * 14 + ph2 + Math.PI)) * 0.14 : 0);
+          cp.y = (m.inLobby && !cw ? 0.3 : 0) + (busy && !reduce ? Math.abs(Math.sin(t * 7 + ph2)) * 0.04 : 0);
+          const cbad = ["failed", "blocked"].includes(m.state);
+          ca.bodyMat.color.setHex(cbad ? COL.blocked : m.ghost ? (m.kind === "qa" ? 0x4f6a93 : 0x9a6248) : m.kind === "qa" ? 0x6f9bd8 : COL.clay);
+          ca.darkMat.color.setHex(cbad ? 0x7a3d44 : m.kind === "qa" ? 0x4a6fa8 : COL.clayD);
+          ca.ring.visible = sel === it.n;
+          if (m.desk) { const on = busy; m.desk.screen.material.emissive.setHex(on ? (m.kind === "qa" ? COL.pass : COL.glow) : m.state === "done" ? 0x1d4a33 : 0x000000); m.desk.screen.material.emissiveIntensity = on ? (reduce ? 0.7 : 0.5 + Math.abs(Math.sin(t * 6 + ph2)) * 0.5) : 0.6; }
+          const [ct, cc] = crewTag(it, m), ck = ct + cc;
+          const lob = m.inLobby && !cw, lk = ck + lob;
+          if (lk !== ca.tagStr) { ca.tagStr = lk; ca.tag.userData.draw(lob
+            ? [{ text: `#${it.n}·${m.id}`, font: "700 34px 'Pixelify Sans', monospace", color: m.kind === "qa" ? "#9cc8ff" : "#f0a183", y: 84 }]
+            : [{ text: `#${it.n}·${m.id}`, font: "700 40px 'Pixelify Sans', monospace", color: "#ffe2d4", y: 34 }, { text: ct, font: "500 26px 'IBM Plex Sans', sans-serif", color: cc, y: 84 }]); }
+        }
+      }
+      for (const sector of ["implement", "qa", "fix", "spec"]) (screens[sector] || []).forEach((m, i) => {
+        const n = occupied[sector][i], it = n != null && items.get(n);
+        const lr = it && leadRole(it);
+        const on = it && !it.path.length && SECTOR_OF[it.stage] === sector && !it.user && (!lr || lr.busy);
+        const base = { implement: COL.glow, qa: COL.pass, fix: COL.unv, spec: COL.paper }[sector];
+        m.material.emissive.setHex(on ? base : 0x000000);
+        m.material.emissiveIntensity = on ? (reduce ? 0.7 : 0.5 + Math.abs(Math.sin(t * 6 + i)) * 0.5) : 0;
+      });
+      gateBar.rotation.z += ((nearGate ? 1.35 : 0) - gateBar.rotation.z) * 0.15;
+      gateLight.material.color.setHex(nearGate ? COL.pass : COL.unv);
+      readyStack.children.forEach((b, i) => { if (b.userData.drop > 0) { b.userData.drop = Math.max(0, b.userData.drop - dt * 6); } b.position.y = 0.3 + Math.floor(i / 2) * 0.62 + (b.userData.drop || 0); });
+      renderer.render(scene, camera);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  // ---------------------------------------------------------------- SSE
+  const conn = $("conn");
+  const es = new EventSource("/events");
+  es.onopen = () => { conn.className = "conn on"; conn.textContent = "ao vivo"; };
+  es.onerror = () => { conn.className = "conn"; conn.textContent = "reconectando"; };
+  es.onmessage = m => { try { onEvent(JSON.parse(m.data)); } catch (e) { console.warn("evento inválido", e); } };
+})();
+</script>
+</body>
+</html>

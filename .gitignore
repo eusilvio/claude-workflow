@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.DS_Store
+.pipeline-logs/
+node_modules/
+docs/.vitepress/dist/
+docs/.vitepress/cache/
+docs/guide/
+docs/en/guide/
+docs/changelog.md
+docs/public/

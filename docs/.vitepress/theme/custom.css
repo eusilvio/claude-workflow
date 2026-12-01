@@ -1,0 +1,159 @@
+/*
+ * flow: as cores do banner e do demo do README (assets/*.svg).
+ * Escuro por padrão, como o banner: grafite #0b0d12, laranja da marca, verde de PASS e vermelho de FAIL
+ * só onde são informação. O claro usa o banner-light.
+ */
+:root {
+  /* banner-light */
+  --flow-bg: #ffffff;
+  --flow-bg-alt: #f6f3ef;
+  --flow-panel: #ffffff;
+  --flow-panel-2: #f6f3ef;
+  --flow-border: #e4e0da;
+  --flow-border-strong: #d4d0ca;
+  --flow-text: #1a1d24;
+  --flow-text-2: #2b3040;
+  --flow-muted: #5b6275;
+  --flow-orange: #e8613a;
+  --flow-orange-hi: #ff8a4c;
+  --flow-orange-lo: #c2410c;
+  --flow-pass: #15803d;
+  --flow-fail: #dc2626;
+  --flow-path: #1d6fb8;
+
+  --vp-font-family-base: "Overpass", ui-sans-serif, -apple-system, system-ui, sans-serif;
+  --vp-font-family-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --vp-c-bg: var(--flow-bg);
+  --vp-c-bg-alt: var(--flow-bg-alt);
+  --vp-c-bg-soft: var(--flow-panel-2);
+  --vp-c-bg-elv: var(--flow-panel);
+  --vp-c-text-1: var(--flow-text);
+  --vp-c-text-2: var(--flow-muted);
+  --vp-c-divider: var(--flow-border);
+  --vp-c-border: var(--flow-border-strong);
+  --vp-c-gutter: var(--flow-border);
+
+  --vp-c-brand-1: var(--flow-orange-lo);
+  --vp-c-brand-2: var(--flow-orange);
+  --vp-c-brand-3: var(--flow-orange);
+  --vp-c-brand-soft: rgba(232, 97, 58, 0.12);
+
+  --vp-code-color: var(--flow-orange-lo);
+  --vp-code-bg: var(--flow-panel-2);
+}
+
+.dark {
+  /* banner-dark + demo */
+  --flow-bg: #0b0d12;
+  --flow-bg-alt: #0d1017;
+  --flow-panel: #151925;
+  --flow-panel-2: #1c2130;
+  --flow-border: #262c3b;
+  --flow-border-strong: #3a4256;
+  --flow-text: #e6e9f0;
+  --flow-text-2: #c9cfdc;
+  --flow-muted: #8b93a7;
+  --flow-orange: #e8613a;
+  --flow-orange-hi: #ff8a4c;
+  --flow-orange-lo: #c2410c;
+  --flow-pass: #4ade80;
+  --flow-fail: #f87171;
+  --flow-path: #7cc4ff;
+
+  --vp-c-brand-1: var(--flow-orange-hi);
+  --vp-c-brand-2: var(--flow-orange);
+  --vp-c-brand-3: var(--flow-orange-lo);
+  --vp-code-color: var(--flow-orange-hi);
+}
+
+/* Títulos pesados e próximos. */
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3 {
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+.vp-doc h1 {
+  font-size: 2.6rem;
+  line-height: 1.08;
+}
+
+.vp-doc h2 {
+  border-top: 0;
+  padding-top: 8px;
+}
+
+.vp-doc a {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.vp-doc table {
+  display: block;
+  overflow-x: auto;
+}
+
+.vp-doc td code {
+  white-space: nowrap;
+}
+
+/* Blocos de código como a janela do terminal do demo. */
+.vp-doc div[class*="language-"] {
+  border: 1px solid var(--flow-border);
+}
+
+.dark .vp-doc div[class*="language-"] {
+  background: var(--flow-bg-alt);
+}
+
+.vp-doc details {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border: 1px solid var(--flow-border);
+  border-left: 3px solid var(--flow-orange);
+  background: var(--vp-c-bg-alt);
+}
+
+.vp-doc details summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+/* Barra lateral como linha: o item ativo vira uma estação laranja. */
+.VPSidebarItem.is-active > .item > .link > .text {
+  font-weight: 800;
+}
+
+.VPSidebarItem.level-1.is-active > .item::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  margin-top: -5px;
+  border-radius: 50%;
+  border: 3px solid var(--flow-orange);
+  background: var(--vp-c-bg);
+}
+
+.VPNavBarTitle .title {
+  font-weight: 800;
+  font-size: 1.2rem;
+  letter-spacing: -0.01em;
+}
+
+/* Fluxogramas largos (mermaid LR): tamanho legível, com rolagem horizontal. */
+.vp-doc .mermaid {
+  overflow-x: auto;
+  margin: 16px 0;
+}
+
+.vp-doc .mermaid svg {
+  min-width: 960px;
+  max-width: none !important;
+  height: auto;
+}
