@@ -15,6 +15,15 @@ claude plugin marketplace add eusilvio/claude-workflow
 claude plugin install flow@claude-workflow
 ```
 
+Or in one step: `claude plugin install flow --marketplace eusilvio/claude-workflow`.
+To update: `claude plugin marketplace update claude-workflow`, then
+`claude plugin update flow@claude-workflow`, then `/reload-plugins` in an open session.
+
+flow is distributed only through this GitHub repository, which is its own
+marketplace. It is not in the claude.ai plugin directory, which accepts hooks,
+scripts and workflows only from verified organizations; installing from here
+gives you every feature.
+
 Requirements: Claude Code 2.1.275+, `git`, `python3` 3.9+, and the GitHub CLI
 `gh` logged in (not needed in `--local` mode). `jq` only for the headless
 backlog script.

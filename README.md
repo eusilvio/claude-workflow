@@ -15,7 +15,7 @@
 **Uma frase vira issue especificada, PR implementado e QA aprovado,<br>
 cada etapa numa cabeça diferente, enquanto você continua trabalhando.**
 
-[Instalar](#-instalação) · [Como funciona](#-como-funciona) · [Comandos](#-comandos) · [Critérios executáveis](#-critérios-executáveis) · [QA que aprende](#qa-aprende) · [Codemap](#codemap) · [Cérebro](#brain) · [FAQ](#-faq)
+[Instalar](#-instalação) · [Como funciona](#-como-funciona) · [Comandos](#-comandos) · [Critérios executáveis](#-critérios-executáveis) · [QA que aprende](#qa-aprende) · [Codemap](#codemap) · [Cérebro](#brain) · [FAQ](#-faq) · [English](plugins/flow/README.md)
 
 </div>
 
@@ -87,7 +87,12 @@ claude plugin marketplace add eusilvio/claude-workflow
 claude plugin install flow@claude-workflow
 ```
 
+Ou num comando só: `claude plugin install flow --marketplace eusilvio/claude-workflow` (no terminal) ou `/plugin install flow --marketplace eusilvio/claude-workflow` (dentro da sessão).
+
 Pronto. Na próxima sessão os comandos `/flow:*` aparecem no menu e os hooks já estão ativos.
+
+> [!NOTE]
+> O flow é distribuído **só por este repositório**, que é o próprio marketplace. Ele não está no diretório de plugins do claude.ai, porque o diretório só aceita scripts e hooks de organizações verificadas, e são eles que fazem o flow funcionar. Instalando por aqui você recebe tudo. [Mais no FAQ](#diretorio).
 
 Num projeto que já existe, rode uma vez dentro do repo:
 
@@ -108,9 +113,16 @@ Ele detecta os comandos de lint, typecheck e teste, completa o `CLAUDE.md`, cria
 - `gh` autenticado (`gh auth login`), `git`, `python3`
 - `jq`, só para o [backlog headless](#backlog-headless)
 
-O `marketplace add` usa as credenciais git da sua máquina. Sem chave SSH no GitHub, rode `gh auth setup-git` antes, ou exporte `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1`.
+O repositório é público, então não precisa de acesso especial. O `marketplace add` clona pelo git da sua máquina: sem chave SSH configurada no GitHub, exporte `CLAUDE_CODE_PLUGIN_PREFER_HTTPS=1` antes.
 
-Para atualizar: `claude plugin update flow@claude-workflow` e, na sessão, `/reload-plugins`.
+Para atualizar, traga o catálogo novo e depois o plugin:
+
+```bash
+claude plugin marketplace update claude-workflow
+claude plugin update flow@claude-workflow
+```
+
+Na sessão aberta, `/reload-plugins`. Cada versão sobe o `version` do `plugin.json`; sem isso o `update` diz que já está na última.
 
 </details>
 
@@ -610,15 +622,20 @@ Detecta pnpm, npm, yarn ou bun pelo lockfile.
 
 ```
 .claude-plugin/marketplace.json        marketplace "claude-workflow"
+LICENSE                                MIT
 plugins/flow/
 ├── .claude-plugin/plugin.json
+├── README.md · LICENSE                resumo em inglês: comandos e tudo que o plugin executa
 ├── skills/
-│   ├── issue · feature · implement · verify · merge · release · learn · run   → /flow:*
-│   └── issue-spec · feature-spec · agent-pipeline · qa-criteria · brain
-│       scoped-checks · pr-delivery · repo-conventions              → apoio (fora do menu)
-├── agents/   spec · implementer · qa · explorer · log-reader
+│   ├── init · issue · feature · implement · verify · merge · release · learn · run   → /flow:*
+│   ├── issue-spec · feature-spec · agent-pipeline · qa-criteria · brain
+│   │   scoped-checks · pr-delivery · repo-conventions              → apoio (fora do menu)
+│   └── papercut                                                    → relato de atrito, qualquer agente
+├── agents/   spec · implementer · qa · explorer · log-reader · check-runner
 ├── hooks/    hooks.json · guard-bash · biome-on-edit · verdict-guard · model-announce
-├── scripts/  flowctl.py · codemap.py · brain.py · wt.sh · pipeline.sh · sync-codex.py · sync-agy.py
+├── scripts/  flowctl.py · codemap.py · brain.py · live.py · wt.sh · pipeline.sh
+│             skill-lint.py · ablation.py · sync-codex.py · sync-agy.py   (ferramentas de manutenção)
+├── workflows/ flow-specs.js · flow-item.js                         → /flow:run --workflow
 └── tests/    test_hooks.py (hooks + flowctl)
 ```
 
@@ -709,8 +726,21 @@ Os comandos vêm do `CLAUDE.md` do repo. O `scoped-checks` traz receitas para vi
 
 </details>
 
+<a id="diretorio"></a>
+<details>
+<summary><b>Por que não está no diretório de plugins do claude.ai?</b></summary>
+
+<br>
+
+O diretório só aceita hooks, scripts, workflows e `allowed-tools` além de leitura (Read, Grep, Glob, LS) de organizações verificadas. O flow depende exatamente disso: o `flowctl` guarda o estado do pipeline, o `wt.sh` cria os worktrees, os hooks bloqueiam merge e push na default feitos por agente, e as skills precisam rodar `git` e `gh`. Uma versão que coubesse nas regras seria outro produto, sem o orquestrador, sem worktrees automáticos e sem guardrails.
+
+Por isso o flow fica completo aqui, instalado direto do GitHub. Tudo o que ele executa, grava e acessa na rede está descrito no [README do plugin](plugins/flow/README.md#what-the-plugin-runs), e o código é aberto para você ler antes de instalar.
+
+</details>
+
 <br>
 
 <div align="center">
-<sub>Feito para quem prefere revisar evidência a revisar promessa.</sub>
+<sub>Feito para quem prefere revisar evidência a revisar promessa.</sub><br>
+<sub>Licença <a href="LICENSE">MIT</a> · Silvio Campos</sub>
 </div>
