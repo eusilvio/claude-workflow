@@ -3,7 +3,8 @@
   "version": "2.18.0",
   "description": "Issue -> implement -> QA -> merge. Each stage runs in its own context: whoever writes the spec does not implement, whoever implements does not grade. Merge is always human.",
   "author": { "name": "Silvio Campos", "url": "https://github.com/eusilvio" },
+  "homepage": "https://github.com/eusilvio/claude-workflow#readme",
   "repository": "https://github.com/eusilvio/claude-workflow",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "keywords": ["workflow", "github", "issues", "qa", "worktree", "agents"]
 }

@@ -8,7 +8,7 @@
 <br>
 
 [![Claude Code plugin](https://img.shields.io/badge/Claude_Code-plugin-e8613a?style=flat-square&logo=anthropic&logoColor=white)](https://code.claude.com/docs/en/plugins)
-[![versão](https://img.shields.io/badge/versão-2.4.1-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
+[![versão](https://img.shields.io/badge/versão-2.18.0-1a1d24?style=flat-square)](plugins/flow/.claude-plugin/plugin.json)
 [![modelos](https://img.shields.io/badge/opus_·_sonnet_·_haiku-roteados_por_estágio-1a1d24?style=flat-square)](#modelos)
 [![merge](https://img.shields.io/badge/merge-sempre_humano-c2410c?style=flat-square)](#guardrails)
 
@@ -100,7 +100,7 @@ Num projeto que já existe, rode uma vez dentro do repo:
 Ele detecta os comandos de lint, typecheck e teste, completa o `CLAUDE.md`, cria o [cérebro](#brain) e o `qa-playbook.md` e termina com uma checklist. Pergunta antes de escrever e nunca commita: você revisa o diff e commita.
 
 <details>
-<summary><b>Pré-requisitos e acesso ao repo privado</b></summary>
+<summary><b>Pré-requisitos</b></summary>
 
 <br>
 
